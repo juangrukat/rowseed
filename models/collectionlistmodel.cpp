@@ -7,8 +7,9 @@
 //-----------------------------------------------------------------------------
 
 #include "collectionlistmodel.h"
+#include "../components/collectionpreferences.h"
+#include "../widgets/workspaceicons.h"
 #include "../components/databasemanager.h"
-#include "../components/sync_framework/syncsession.h"
 
 #include <QtSql/QSqlRecord>
 #include <QtGui/QIcon>
@@ -32,6 +33,10 @@ CollectionListModel::CollectionListModel(QObject *parent) :
 QVariant CollectionListModel::data(const QModelIndex &idx, int role) const
 {
     if (role == Qt::DecorationRole) {
+        const int collection = QSqlTableModel::data(index(idx.row(), 0), Qt::EditRole).toInt();
+        const auto custom = WorkspaceIcons::icon(CollectionPreferences::load(collection, "form", "icon"));
+        if (!custom.isNull())
+            return QVariant::fromValue(custom);
         QIcon i(":/images/icons/collectionlistitem.png");
         return i.pixmap(16, 16);
     } else {
@@ -42,15 +47,10 @@ QVariant CollectionListModel::data(const QModelIndex &idx, int role) const
 bool CollectionListModel::setData(const QModelIndex &index,
                                   const QVariant &value, int role)
 {
-    //avoid empty collection names and check read-only mode
-    if ((!value.toString().trimmed().isEmpty()) && (!SyncSession::IS_READ_ONLY)) {
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
-
-        return QSqlTableModel::setData(index, value, role);
-    } else {
+    if (value.toString().trimmed().isEmpty())
         return false;
-    }
+
+    return QSqlTableModel::setData(index, value, role);
 }
 
 void CollectionListModel::addCollection(const int collectionOrder, const QString &name)

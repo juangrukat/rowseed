@@ -184,6 +184,16 @@ font-weight: bold;</string>
         </layout>
        </item>
        <item>
+        <widget class="QCheckBox" name="strictCheckBox">
+         <property name="text">
+          <string>Strict mode</string>
+         </property>
+         <property name="toolTip">
+          <string>Reject entries that do not match the field type or its allowed values.</string>
+         </property>
+        </widget>
+       </item>
+       <item>
         <layout class="QHBoxLayout" name="horizontalLayout_2">
          <item>
           <spacer name="horizontalSpacer">

@@ -25,6 +25,11 @@ class PrintDialog;
 }
 
 class MetadataEngine;
+class QComboBox;
+class QLineEdit;
+class QListWidget;
+class QPrinter;
+class QRadioButton;
 
 
 //-----------------------------------------------------------------------------
@@ -43,7 +48,8 @@ public:
      * @param parent - parent widget
      */
     explicit PrintDialog(const int collectionId,
-                         QList<int> &selectionRecordIdList,
+                         const QList<int> &selectionRecordIdList,
+                         const QList<int> &filteredRecordIdList,
                          QWidget *parent = nullptr);
     ~PrintDialog();
 
@@ -53,7 +59,12 @@ private slots:
     void cancelPrintButtonClicked();
     
 private:
-    void initRecordListToPrint();
+    void setupReportEditor();
+    void loadTemplate();
+    void saveTemplate();
+    void configurePage(QPrinter &printer) const;
+    QString renderReport(const QPrinter *printer = nullptr);
+    bool hasFields() const;
     void print(bool pdf = false, QString pdfOutputPath = QString());
     QString textTypeItemHtml(const QVariant &data, int fieldId);
     QString numericTypeItemHtml(const QVariant &data, int fieldId);
@@ -65,7 +76,16 @@ private:
     QString filesTypeItemHtml(const QVariant &data, int fieldId);
 
     Ui::PrintDialog *ui;
-    QList<int> m_recordList; /**< List of record ids to print */
+    const QList<int> m_selected;
+    const QList<int> m_filtered;
+    QLineEdit *m_title;
+    QListWidget *m_fields;
+    QComboBox *m_sort;
+    QComboBox *m_page;
+    QComboBox *m_orientation;
+    QComboBox *m_pagination;
+    QComboBox *m_savedSearch;
+    QRadioButton *m_filterOption;
     int m_collectionId;
     MetadataEngine *m_metadataEngine;
     bool m_printCancelled;

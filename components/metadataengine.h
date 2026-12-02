@@ -17,6 +17,9 @@
 // Headers
 //-----------------------------------------------------------------------------
 
+#include <QRect>
+#include <QVector>
+
 #include <QtCore/QObject>
 #include <QtCore/QDateTime>
 #include <QtCore/QHash>
@@ -27,6 +30,7 @@
 //-----------------------------------------------------------------------------
 
 class QAbstractItemModel;
+class QSqlDatabase;
 
 
 //-----------------------------------------------------------------------------
@@ -72,6 +76,19 @@ public:
         TriggerProperty /**< Properties that need action when a specific
                             condition is met */
     };
+
+    struct FieldDefinition {
+        QString name;
+        FieldType type;
+        QString display;
+        QString edit;
+        QString trigger;
+        QRect layout;
+    };
+
+    int createCollection(const QString &name, const QVector<FieldDefinition> &fields);
+    int createField(int collectionId, const FieldDefinition &definition);
+    int stableFieldId(int collectionId, int column) const;
 
     static MetadataEngine& getInstance();
     static void destroy();
@@ -343,15 +360,6 @@ public:
                                              const int fieldId = -1);
 
     /**
-     * Set cached current collection id dirty
-     * so on next getCurrentCollectionId() call
-     * current collection id is read from database
-     * and cache updated. This is used after a cloud sync
-     * where collection ids may change
-     */
-    void setDirtyCurrentColleectionId();
-
-    /**
      * @brief Get the collection order (c_order) which is used in CollectionListView
      * for ordering
      * @param collectionId - the id for which the position is requested
@@ -431,6 +439,10 @@ private:
 
     /** Get the SQL column data type name for the specified field type */
     QString dataTypeSqlName(FieldType type);
+    bool initializeTables(const QSqlDatabase &db, int collectionId, const QString &table);
+    bool appendField(const QSqlDatabase &db, const QString &table, int field,
+                     const FieldDefinition &definition);
+
 
     static MetadataEngine *m_instance;
     static int m_currentCollectionId; /**< cached current collection id */

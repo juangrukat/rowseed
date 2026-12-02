@@ -7,6 +7,7 @@
 //-----------------------------------------------------------------------------
 
 #include "comboboxfieldwizard.h"
+#include <QMessageBox>
 #include "ui_comboboxfieldwizard.h"
 
 #include "../../components/metadataengine.h"
@@ -14,6 +15,9 @@
 #include "../../utils/metadatapropertiesparser.h"
 
 #include <QtSql/QSqlQuery>
+#include <QCheckBox>
+#include <QHBoxLayout>
+#include <QVBoxLayout>
 
 
 //-----------------------------------------------------------------------------
@@ -29,10 +33,20 @@ ComboboxFieldWizard::ComboboxFieldWizard(const QString &fieldName,
 {
     ui->setupUi(this);
 
+    m_multiSelectCheckBox = new QCheckBox(tr("Allow multiple selections (Tags)"), this);
+    m_colorCodedCheckBox = new QCheckBox(tr("Color-code choices"), this);
+    if (auto *vbox = qobject_cast<QVBoxLayout *>(layout())) {
+        auto *opts = new QHBoxLayout;
+        opts->addWidget(m_multiSelectCheckBox);
+        opts->addWidget(m_colorCodedCheckBox);
+        opts->addStretch();
+        vbox->insertLayout(qMax(0, vbox->count() - 2), opts);
+    }
+
     connect(ui->backButton, SIGNAL(clicked()),
             this, SIGNAL(backSignal()));
     connect(ui->finishButton, SIGNAL(clicked()),
-            this, SLOT(finishButtonClicked()));
+            this, SIGNAL(finishSignal()));
     connect(ui->addItemButton, SIGNAL(clicked()),
             this, SLOT(addItemButtonClicked()));
     connect(ui->renameItemButton, SIGNAL(clicked()),
@@ -63,12 +77,17 @@ void ComboboxFieldWizard::getFieldProperties(QString &displayProperties,
     //create display properties metadata string
     if (ui->requiredFieldCheckBox->isChecked())
         displayProperties.append("markEmpty:1;");
+    if (m_multiSelectCheckBox->isChecked())
+        displayProperties.append("multiSelect:1;");
+    if (m_colorCodedCheckBox->isChecked())
+        displayProperties.append("colorCoded:1;");
     //item list
-    QString metadataItemList;
-    metadataItemList.append("items:");
+    QStringList items;
     int size = ui->itemsListWidget->count();
     for (int i = 0; i < size; i++) {
         QListWidgetItem *it = ui->itemsListWidget->item(i);
+        if (it->isHidden())
+            continue;
         QString s = it->text();
         //replace some escape codes
         s.replace(",", "\\comma");
@@ -76,12 +95,9 @@ void ComboboxFieldWizard::getFieldProperties(QString &displayProperties,
         s.replace(";", "\\semicolon");
         s.replace("\"", "\\doublequote");
         s.replace("'", "\\singlequote");
-        metadataItemList.append(s);
-        if ((i + 1) < size)
-            metadataItemList.append(",");
+        items.append(s);
     }
-    metadataItemList.append(";");
-    displayProperties.append(metadataItemList);
+    displayProperties.append("items:" + items.join(',') + ";");
     //default
     if (ui->defaultCombo->currentIndex() != -1) {
         displayProperties.append("default:" +
@@ -110,6 +126,10 @@ void ComboboxFieldWizard::loadField(const int fieldId, const int collectionId)
     MetadataPropertiesParser displayParser(displayProperties);
     if (displayParser.getValue("markEmpty") == "1")
         ui->requiredFieldCheckBox->setChecked(true);
+    if (displayParser.getValue("multiSelect") == "1")
+        m_multiSelectCheckBox->setChecked(true);
+    if (displayParser.getValue("colorCoded") == "1")
+        m_colorCodedCheckBox->setChecked(true);
     //get items
     if (displayProperties.size()) {
         QStringList items = displayParser.getValue("items")
@@ -265,31 +285,30 @@ void ComboboxFieldWizard::clearDefaultItemSlot()
     ui->defaultCombo->setCurrentIndex(-1);
 }
 
-void ComboboxFieldWizard::finishButtonClicked()
+bool ComboboxFieldWizard::applyFieldChanges()
 {
-    //remove all hidden item from list
-    //(hidden items are those marked for removal)
-    for (int i = 0; i < ui->itemsListWidget->count(); i++) {
-        QListWidgetItem *item = ui->itemsListWidget->item(i);
-        if (item->isHidden()) {
-            item = ui->itemsListWidget->takeItem(i);
-            delete item; //delete, see takeItem() docs
-            i--; //decrement since count reduced by takeItem()
-        }
-    }
-
-    //apply pending sql statements
-    QSqlDatabase db = DatabaseManager::getInstance().getDatabase();
+    QStringList statements = m_pendingSqlStatements;
     if (!m_pendingDefaultSqlStatement.isEmpty())
-        m_pendingSqlStatements.prepend(m_pendingDefaultSqlStatement);
-    db.transaction();
-    foreach (QString s, m_pendingSqlStatements) {
-        QSqlQuery query(db);
-        query.exec(s);
-    }
-    db.commit();
+        statements.prepend(m_pendingDefaultSqlStatement);
+    if (statements.isEmpty())
+        return true;
 
-    emit finishSignal();
+    QSqlDatabase db = DatabaseManager::getInstance().getDatabase();
+    if (db.transaction()) {
+        QSqlQuery query(db);
+        for (const QString &statement : statements) {
+            if (!query.exec(statement)) {
+                db.rollback();
+                QMessageBox::warning(this, tr("Pick list"), tr("Could not update the existing choices."));
+                return false;
+            }
+        }
+        if (db.commit())
+            return true;
+        db.rollback();
+    }
+    QMessageBox::warning(this, tr("Pick list"), tr("Could not save the changes to existing choices."));
+    return false;
 }
 
 

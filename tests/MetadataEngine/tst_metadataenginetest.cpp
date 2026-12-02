@@ -3,17 +3,14 @@
 #include <QSqlQuery>
 
 #include "../../components/metadataengine.h"
-#include "../../components/databasemanager.h"
+#include "../testworkspace.h"
 
 class MetadataEngineTest : public QObject
 {
     Q_OBJECT
     
-public:
-    MetadataEngineTest();
-    ~MetadataEngineTest();
-    
 private Q_SLOTS:
+    void initTestCase();
     void testCollectionId();
     void testCollectionName();
     void testFieldName();
@@ -31,20 +28,17 @@ private Q_SLOTS:
     void testFileMetadata();
 
 private:
+    TestWorkspace m_workspace;
     MetadataEngine *m_metadataEngine;
     DatabaseManager *m_databaseManager;
 };
 
-MetadataEngineTest::MetadataEngineTest()
+void MetadataEngineTest::initTestCase()
 {
+    QVERIFY(m_workspace.initialize());
     m_metadataEngine = &MetadataEngine::getInstance();
     m_databaseManager = &DatabaseManager::getInstance();
-}
-
-MetadataEngineTest::~MetadataEngineTest()
-{
-    m_metadataEngine = 0;
-    m_databaseManager = 0;
+    QVERIFY(m_databaseManager->getDatabase().isOpen());
 }
 
 void MetadataEngineTest::testCollectionId()
@@ -68,7 +62,7 @@ void MetadataEngineTest::testCollectionName()
 {
     //this is the same string from database manager where the default
     //collection name is defined for example data
-    QString defaultCollectionName = "Customers";
+    QString defaultCollectionName = "Medicinal Plants";
     QString currentCollectionName = m_metadataEngine->getCurrentCollectionName();
 
     QVERIFY2((defaultCollectionName == currentCollectionName),
@@ -84,9 +78,9 @@ void MetadataEngineTest::testFieldName()
     QString originalName, newName, exampleName;
     int id, column;
 
-    exampleName = "Age"; //from database manager example data
+    exampleName = "Healing effect"; //from database manager example data
     newName = "Weight";
-    column = 3; //age column from example data
+    column = 3; //healing effect column from example data
     id = m_metadataEngine->getCurrentCollectionId();
     originalName = m_metadataEngine->getFieldName(column);
 
@@ -110,7 +104,7 @@ void MetadataEngineTest::testFieldName()
 
 void MetadataEngineTest::testFieldCount()
 {
-    int exampleFieldCount = 4; //field count from exmple data
+    int exampleFieldCount = 7; // includes the ID column
     int id = m_metadataEngine->getCurrentCollectionId();
 
     QVERIFY(exampleFieldCount == m_metadataEngine->getFieldCount());
@@ -121,15 +115,12 @@ void MetadataEngineTest::testFieldCount()
 void MetadataEngineTest::testFieldType()
 {
     //from example data
-    MetadataEngine::FieldType exampleFieldType = MetadataEngine::NumericType;
+    MetadataEngine::FieldType exampleFieldType = MetadataEngine::TextType;
     int column = 3;
     int id = m_metadataEngine->getCurrentCollectionId();
-    QString columnName = "Age";
 
     QVERIFY(exampleFieldType == m_metadataEngine->getFieldType(column, id));
     QVERIFY(exampleFieldType == m_metadataEngine->getFieldType(column));
-    QVERIFY(exampleFieldType == m_metadataEngine->getFieldType(columnName, id));
-    QVERIFY(exampleFieldType == m_metadataEngine->getFieldType(columnName));
 }
 
 void MetadataEngineTest::testFieldPos()
@@ -137,11 +128,12 @@ void MetadataEngineTest::testFieldPos()
     //from example data
     int column = 3;
     int id = m_metadataEngine->getCurrentCollectionId();
-    QString columnName = "Age";
 
     int x, y;
     bool ok = m_metadataEngine->getFieldCoordinate(column, x, y, id);
-    QVERIFY(ok == false);
+    QVERIFY(ok);
+    QCOMPARE(x, 0);
+    QCOMPARE(y, 1);
 
     m_metadataEngine->setFieldCoordinate(column, 1, 2);
     ok = m_metadataEngine->getFieldCoordinate(column, x, y, id);
@@ -150,7 +142,8 @@ void MetadataEngineTest::testFieldPos()
 
     m_metadataEngine->setFieldCoordinate(column, -1, -1);
     ok = m_metadataEngine->getFieldCoordinate(column, x, y, id);
-    QVERIFY(ok == false);
+    QVERIFY(!ok);
+    m_metadataEngine->setFieldCoordinate(column, 0, 1);
 }
 
 void MetadataEngineTest::testFieldSize()
@@ -158,30 +151,28 @@ void MetadataEngineTest::testFieldSize()
     //from example data
     int column = 3;
     int id = m_metadataEngine->getCurrentCollectionId();
-    QString columnName = "Age";
 
     int w, h;
     m_metadataEngine->getFieldFormLayoutSize(column, w, h, 9999);
     QVERIFY((w == -1) && (h == -1));
 
-    m_metadataEngine->setFieldFormLayoutSize(column, 1, 2);
+    m_metadataEngine->setFieldFormLayoutSize(column, 2, 1);
     m_metadataEngine->getFieldFormLayoutSize(column, w, h, id);
-    QVERIFY((w == 1) && (h == 2));
+    QCOMPARE(w, 2);
+    QCOMPARE(h, 1);
 
-    m_metadataEngine->setFieldFormLayoutSize(column, 1, 1);
+    m_metadataEngine->setFieldFormLayoutSize(column, 1, 2);
 }
 
 void MetadataEngineTest::testFieldProperty()
 {
     //from example data
     int column = 3;
-    int id = m_metadataEngine->getCurrentCollectionId();
-    QString columnName = "Age";
     QString testProperty = "key:value;key2:value2a,value2b;";
 
     QVERIFY(
     m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, column)
-            .isEmpty()); //FIXME: err
+            .isEmpty());
 
     m_metadataEngine->setFieldProperties(MetadataEngine::DisplayProperty, column,
                                          testProperty);
@@ -209,6 +200,8 @@ void MetadataEngineTest::testCreateModel()
                                     MetadataEngine::StandardCollection, id);
     QVERIFY(model2 != 0);
     QVERIFY(model2->columnCount() == exampleFieldCount);
+    delete model;
+    delete model2;
 }
 
 void MetadataEngineTest::testCreateCollection()
@@ -325,16 +318,11 @@ void MetadataEngineTest::testCreateField()
 
 void MetadataEngineTest::testDeleteField()
 {
+    int fieldId = m_metadataEngine->getFieldCount() - 1;
+    QCOMPARE(m_metadataEngine->getFieldName(fieldId), QString("Test Field"));
     QString fieldName2 = "Test2";
-    MetadataEngine::FieldType type2 = MetadataEngine::NumericType;
-    int fieldId2 = m_metadataEngine->createField(fieldName2,
-                                                 type2,
-                                                 "",
-                                                 "",
-                                                 "");
-
-    QString fieldName("Test Field");
-    int fieldId = 4; //hard coded I know :P
+    QCOMPARE(m_metadataEngine->createField(fieldName2, MetadataEngine::NumericType,
+                                            "", "", ""), fieldId + 1);
     int fieldCount = m_metadataEngine->getFieldCount();
 
     //delete Test Field
@@ -407,8 +395,11 @@ void MetadataEngineTest::testFileMetadata()
     QString fileName = "testFileName.txt";
     QString hashName = "md5HashName.txt";
 
+    QString originalDirPath = "/test";
+    int originalFileCount = m_metadataEngine->getAllContentFiles().size();
+
     //add
-    int id = m_metadataEngine->addContentFile(fileName, hashName);
+    int id = m_metadataEngine->addContentFile(fileName, hashName, originalDirPath);
     QVERIFY(id != 0);
 
     //get id
@@ -417,13 +408,15 @@ void MetadataEngineTest::testFileMetadata()
     //get
     QString qFileName;
     QString qHashName;
+    QString qOriginalDirPath;
     QDateTime qFileAddedDate;
     bool s = m_metadataEngine->getContentFile(id, qFileName,
-                                              qHashName, qFileAddedDate);
+                                              qHashName, qFileAddedDate, qOriginalDirPath);
     QVERIFY(s);
     QVERIFY(qFileName == fileName);
     QVERIFY(qHashName == hashName);
     QVERIFY(qFileAddedDate.isValid());
+    QCOMPARE(qOriginalDirPath, originalDirPath);
 
     //update
     QString a = "New name.txt";
@@ -431,7 +424,7 @@ void MetadataEngineTest::testFileMetadata()
     QDateTime c = QDateTime(QDate(1990,6,28));
     m_metadataEngine->updateContentFile(id, a, b, c);
     s = m_metadataEngine->getContentFile(id, qFileName,
-                                              qHashName, qFileAddedDate);
+                                              qHashName, qFileAddedDate, qOriginalDirPath);
     QVERIFY(s);
     QVERIFY(qFileName == a);
     QVERIFY(qHashName == b);
@@ -440,20 +433,20 @@ void MetadataEngineTest::testFileMetadata()
     //remove
     m_metadataEngine->removeContentFile(id);
     s = m_metadataEngine->getContentFile(id, qFileName,
-                                         qHashName, qFileAddedDate);
+                                         qHashName, qFileAddedDate, qOriginalDirPath);
     QVERIFY(!s);
 
     //get all files
-    int x = m_metadataEngine->addContentFile(fileName, hashName);
-    int y = m_metadataEngine->addContentFile(a, b);
+    int x = m_metadataEngine->addContentFile(fileName, hashName, originalDirPath);
+    int y = m_metadataEngine->addContentFile(a, b, originalDirPath);
     QHash<int,QString> map = m_metadataEngine->getAllContentFiles();
     m_metadataEngine->removeContentFile(x);
     m_metadataEngine->removeContentFile(y);
-    QVERIFY(map.size() == 2);
+    QCOMPARE(map.size(), originalFileCount + 2);
     QVERIFY(map.value(x) == hashName);
     QVERIFY(map.value(y) == b);
 }
 
-QTEST_APPLESS_MAIN(MetadataEngineTest)
+QTEST_MAIN(MetadataEngineTest)
 
 #include "tst_metadataenginetest.moc"

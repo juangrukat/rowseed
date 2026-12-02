@@ -27,8 +27,12 @@ class QMenu;
 class QAction;
 class QActionGroup;
 class QStackedWidget;
+class QSplitter;
+class QListView;
 class FormView;
 class TableView;
+class CardView;
+class TableSummaryBar;
 class ViewToolBarWidget;
 class DockWidget;
 class SettingsManager;
@@ -36,7 +40,6 @@ class QAbstractItemModel;
 class MetadataEngine;
 class AddFieldDialog;
 class QUndoStack;
-class SyncEngine;
 class UpdateManager;
 class AlarmListDialog;
 
@@ -50,6 +53,8 @@ class MainWindow : public QMainWindow
     Q_OBJECT
 
 public:
+    void refreshWorkspace(int collection, bool collectionListChanged);
+
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
@@ -59,7 +64,8 @@ public:
      */
     enum ViewMode {
         FormViewMode = 0,
-        TableViewMode = 1
+        TableViewMode = 1,
+        CardViewMode = 2
     };
 
     /**
@@ -91,6 +97,14 @@ private slots:
     void preferenceActionTriggered();
     void formViewModeTriggered();
     void tableViewModeTriggered();
+    void cardViewModeTriggered();
+    void openFilterBuilder();
+    void newCollectionFromTemplate();
+    void refreshSummaryBar();
+    void openWorkspaceFolder();
+    void switchWorkspace(const QString &dirPath);
+    void populateWorkspaceMenu();
+    void performAutoBackup();
     void fullscreenActionTriggered();
     void toggleDockActionTriggered();
     void currentCollectionIdChanged(int collectionId);
@@ -99,7 +113,6 @@ private slots:
     void duplicateRecordActionTriggered();
     void deleteRecordActionTriggered();
     void newCollectionActionTriggered();
-    void syncReadOnlyActionTriggered();
     void duplicateCollectionActionTriggered();
     void deleteCollectionActionTriggered();
     void deleteAllRecordsActionTriggered();
@@ -109,6 +122,8 @@ private slots:
     void deleteFieldActionTriggered();
     void modifyFieldActionTriggered();
     void searchSlot(const QString &s);
+    void manageSavedSearches();
+    void chooseFormIcon();
     void selectAllActionTriggered();
     void backupActionTriggered();
     void printActionTriggered();
@@ -124,16 +139,6 @@ private slots:
     void showRecordfromAlarm(int collectionId,
                              int fieldId,
                              int recordId);
-
-    //sync slots
-    void syncActionTriggered();
-    void syncErrorSlot(const QString &message);
-    void syncClientAlreadyLoggedInSlot();
-    void syncSessionKeyChangedSlot();
-    void syncNewRevisionAvailableSlot();
-    void syncRevisionConflictSlot();
-    void syncAuthTokenExpiredSlot();
-    void syncStatusChanged();
 
     //updates
     void checkForUpdatesSlot();
@@ -179,21 +184,6 @@ private:
     /** Detach model from collection list view */
     void detachCollectionModelView();
 
-    /** If sync is configured start session */
-    void initSync();
-
-    /**
-     * Show SyncProgressDialog and start sync
-     * @param autoclose - whether the dialog should be auto-closed after sync
-     */
-    void showSyncDialog(bool autoclose = false);
-
-    /** Create sync specific connections */
-    void createSyncConnections();
-
-    /** Remove connections to sync components */
-    void removeSyncConnections();
-
     /** Check if there are any alarm triggers to show in the AlarmListDialog */
     void checkAlarmTriggers();
 
@@ -204,10 +194,10 @@ private:
     QDockWidget *m_dockContainerWidget;
     DockWidget *m_dockWidget;
     QMenu *m_fileMenu;
+    QMenu *m_workspaceMenu;
     QMenu *m_newMenu;
     QMenu *m_editMenu;
     QMenu *m_toolsMenu;
-    QMenu *m_cloudMenu;
     QMenu *m_recordsMenu;
     QMenu *m_databaseMenu;
     QMenu *m_viewMenu;
@@ -221,6 +211,7 @@ private:
     QAction *m_onlineDocAction;
     QAction *m_donateAction;
     QAction *m_newCollectionAction;
+    QAction *m_newTemplateCollectionAction;
     QAction *m_duplicateCollectionAction;
     QAction *m_deleteCollectionAction;
     QAction *m_newRecordAction;
@@ -230,15 +221,16 @@ private:
     QAction *m_undoAction;
     QAction *m_redoAction;
     QAction *m_findAction;
+    QAction *m_formIconAction;
     QAction *m_viewModeActionSeparator;
     QAction *m_formViewModeAction;
     QAction *m_tableViewModeAction;
+    QAction *m_cardViewModeAction;
+    QAction *m_toggleRecordListAction;
     QAction *m_fullscreenAction;
     QAction *m_toggleDockAction;
     QAction *m_deleteAllRecordsAction;
     QAction *m_optimizeDbSizeAction;
-    QAction *m_syncAction;
-    QAction *m_syncReadOnlyAction;
     QAction *m_selectAllAction;
     QAction *m_checkUpdatesAction;
     QAction *m_showAlarmDialogAction;
@@ -256,12 +248,15 @@ private:
     QStackedWidget *m_viewStackedWidget; /**< This stacked widget is used to change
                                               between form/table view mode */
     FormView *m_formView;
+    QListView *m_recordListView;
+    QSplitter *m_formSplitter;
     TableView *m_tableView;
+    CardView *m_cardView;
+    TableSummaryBar *m_summaryBar;
     ViewToolBarWidget *m_viewToolBar;
     SettingsManager *m_settingsManager;
     MetadataEngine *m_metadataEngine;
     AddFieldDialog *m_addFieldDialog;
-    SyncEngine *m_syncEngine;
     UpdateManager *m_updateManager;
     AlarmListDialog *m_alarmListDialog;
 

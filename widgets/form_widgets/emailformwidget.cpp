@@ -36,7 +36,7 @@ EmailFormWidget::EmailFormWidget(QWidget *parent) :
     m_openURLAction->setToolTip(tr("Write new email"));
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel {color: gray;}");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
 
     //on mac disable focus rect around rounded borders
     m_lineEdit->setAttribute(Qt::WA_MacShowFocusRect, 0);
@@ -175,7 +175,7 @@ void EmailFormWidget::updateStyleSheet()
                     "border: 2px solid #FF7979;"
                     );
     } else {
-        style.append("border: 2px solid lightgray;");
+        style.append("border: 1px solid palette(midlight);");
     }
     style.append(QString(
                      "}"
@@ -188,7 +188,7 @@ void EmailFormWidget::updateStyleSheet()
 
 void EmailFormWidget::updateFocusPolicy()
 {
-    m_lineEdit->setFocusPolicy(Qt::ClickFocus);
+    m_lineEdit->setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(m_lineEdit);
     setFocusPolicy(Qt::StrongFocus);
 }

@@ -32,7 +32,7 @@ class FilesTypeEditor : public QWidget
     Q_OBJECT
 
 public:
-    explicit FilesTypeEditor(QWidget *parent = nullptr);
+    explicit FilesTypeEditor(bool gallery, QWidget *parent = nullptr);
 
     /** Set files as file ids separated by comma */
     void setFiles(const QString &files);
@@ -53,6 +53,7 @@ private:
 
     QPushButton *m_browseButton;
     QList<int> m_fileList;
+    bool m_gallery;
 };
 
 #endif // FILESTYPEEDITOR_H

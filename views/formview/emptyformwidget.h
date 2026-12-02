@@ -23,6 +23,7 @@
 namespace Ui {
 class EmptyFormWidget;
 }
+class QPushButton;
 
 
 //-----------------------------------------------------------------------------
@@ -57,6 +58,9 @@ public:
     
 private:
     Ui::EmptyFormWidget *ui;
+    QPushButton *m_templateButton;
+    QPushButton *m_importButton;
+    QPushButton *m_newRecordButton;
 };
 
 #endif // EMPTYFORMWIDGET_H

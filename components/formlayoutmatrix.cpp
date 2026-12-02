@@ -311,7 +311,7 @@ void FormLayoutMatrix::simplifyMatrix(const bool aggressive)
             if (markedRow) {
                 removeRow(i);
                 rowRemoved = true;
-                simplifyMatrix(m_pruneEmptyRowsCols); //repeat for all rows but now with one row less
+                simplifyMatrix(aggressive); //repeat for all rows but now with one row less
                 break; //break cycle because after removal the indexes are not coherent anymore
             }
         }
@@ -334,7 +334,7 @@ void FormLayoutMatrix::simplifyMatrix(const bool aggressive)
 
                 if (markedColumn) {
                     removeColumn(i);
-                    simplifyMatrix(m_pruneEmptyRowsCols); //repeat for all columns but now with one column less
+                    simplifyMatrix(aggressive); //repeat for all columns but now with one column less
                     break; //break cycle because after removal the indexes are not coherent anymore
                 }
             }

@@ -24,7 +24,8 @@ class DefinitionHolder
 {
 public:
     static QString VERSION;        /**< Software version                   */
-    static QString NAME;           /**< Software name                      */
+    static QString NAME;           /**< Display name                       */
+    static QString SETTINGS_NAME;  /**< Application name for existing data */
     static QString COPYRIGHT;      /**< Software copyright                 */
     static QString COMPANY;        /**< Company name used in settings      */
     static QString DOMAIN_NAME;    /**< Domain name used in settings       */

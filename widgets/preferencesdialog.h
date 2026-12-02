@@ -25,6 +25,7 @@ class PreferencesDialog;
 }
 
 class SettingsManager;
+class QCheckBox;
 
 
 //-----------------------------------------------------------------------------
@@ -39,9 +40,6 @@ public:
     explicit PreferencesDialog(QWidget *parent = nullptr);
     ~PreferencesDialog();
 
-    /** Return whether the cloud config has been edited */
-    bool cloudSyncChanged();
-
     /** Return whether the software reset button was clicked */
     bool softwareResetActivated();
 
@@ -54,9 +52,8 @@ public:
 private slots:
     void currentCategoryChanged();
     void updatesComboBoxChanged();
-    void cloudStateComboBoxChanged();
-    void cloundUnlinkButtonClicked();
     void softwareResetButtonClicked();
+    void themeComboBoxChanged();
     void formViewColorComboChanged();
     void formViewFontSizeComboChanged();
     void formViewFontComboChanged();
@@ -65,6 +62,7 @@ private slots:
     void columnWidthComboChanged();
     void cacheImagesTableViewCheckBoxChanged();
     void hideImagesTableViewCheckBoxChanged();
+    void revealDbPathButtonClicked();
     void browseDbPathButtonClicked();
     void resetDbPathButtonClicked();
     
@@ -75,7 +73,7 @@ private:
 
     Ui::PreferencesDialog *ui;
     SettingsManager *m_settingsManager;
-    bool m_cloudChanged;
+    QCheckBox *m_autoBackupCheckBox;
     bool m_softwareReset;
     bool m_appearanceChanged;
     bool m_databasePathChanged;

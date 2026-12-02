@@ -17,7 +17,7 @@
 #include <QtCore/QAbstractItemModel>
 #include <QtCore/QStringList>
 #include <QtCore/QDateTime>
-#include <QtCore/QCryptographicHash>
+#include <QUuid>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QApplication>
 
@@ -388,51 +388,67 @@ QAbstractItemModel* MetadataEngine::createModel(CollectionType type,
 
 int MetadataEngine::createNewCollection()
 {
-    int id = 0;
-    CollectionType type = StandardCollection; //for now the only supported type
     QSqlDatabase db = DatabaseManager::getInstance().getDatabase();
-    QSqlQuery query(db);
-
-    //since a new entry in the collection table
-    //is added by the CollectionListView
-    //get last created collection
-    query.exec("SELECT _id FROM collections ORDER BY _id DESC");
-
-    if (query.next()) {
-        //get the first, which is the last created collection
+    int id = 0;
+    {
+        QSqlQuery query(db);
+        if (!query.exec("SELECT _id FROM collections ORDER BY _id DESC LIMIT 1") || !query.next())
+            return 0;
         id = query.value(0).toInt();
     }
 
-    //create table name hash
-    QByteArray dateArray = QDateTime::currentDateTime().toString().toUtf8();
-    QByteArray hash = QCryptographicHash::hash(dateArray,
-                                               QCryptographicHash::Md5);
-    QString tableName("c" + hash.toHex());
-    QString metadataTableName = tableName + "_metadata";
+    if (!db.transaction())
+        return 0;
+    const QString table = "c" + QUuid::createUuid().toString(QUuid::Id128);
+    if (initializeTables(db, id, table) && db.commit())
+        return id;
+    db.rollback();
+    return 0;
+}
 
-    //start transaction to speed up writes
-    db.transaction();
+int MetadataEngine::createCollection(const QString &name, const QVector<FieldDefinition> &fields)
+{
+    auto db = DatabaseManager::getInstance().getDatabase();
+    if (!db.transaction())
+        return 0;
 
-    //update collection meta info
-    query.prepare("UPDATE collections SET type=:type, table_name=:table_name WHERE _id=:id");
-    query.bindValue(":type", (int) type);
-    query.bindValue(":table_name", tableName);
-    query.bindValue(":id", id);
-    query.exec();
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO collections (name, c_order) "
+                  "SELECT ?, COALESCE(MAX(c_order), 0) + 1 FROM collections");
+    query.addBindValue(name);
+    if (!query.exec()) {
+        db.rollback();
+        return 0;
+    }
+    const int id = query.lastInsertId().toInt();
+    const QString table = "c" + QUuid::createUuid().toString(QUuid::Id128);
+    if (!id || !initializeTables(db, id, table)) {
+        db.rollback();
+        return 0;
+    }
+    for (int i = 0; i < fields.size(); ++i) {
+        if (!appendField(db, table, i + 1, fields.at(i))) {
+            db.rollback();
+            return 0;
+        }
+    }
+    if (db.commit())
+        return id;
+    db.rollback();
+    return 0;
+}
 
-    //create data table
-    query.exec(QString("CREATE TABLE '%1' (\"_id\" INTEGER PRIMARY KEY)").arg(tableName));
-
-    //create metadata table
-    query.exec(QString("CREATE TABLE '%1' (\"_id\" INTEGER PRIMARY KEY"
-                       " , \"key\" TEXT, \"value\" TEXT)").arg(metadataTableName));
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"column_count\", 1)")
-               .arg(metadataTableName));
-
-    //commit transaction
-    db.commit();
-
-    return id;
+bool MetadataEngine::initializeTables(const QSqlDatabase &db, int collectionId, const QString &table)
+{
+    QSqlQuery query(db);
+    query.prepare("UPDATE collections SET type=?, table_name=? WHERE _id=?");
+    query.addBindValue(int(StandardCollection));
+    query.addBindValue(table);
+    query.addBindValue(collectionId);
+    return query.exec()
+            && query.exec(QString("CREATE TABLE \"%1\" (_id INTEGER PRIMARY KEY)").arg(table))
+            && query.exec(QString("CREATE TABLE \"%1_metadata\" (_id INTEGER PRIMARY KEY, key TEXT, value TEXT)").arg(table))
+            && query.exec(QString("INSERT INTO \"%1_metadata\" (key, value) VALUES ('column_count', 1)").arg(table));
 }
 
 void MetadataEngine::deleteCollection(int collectionId)
@@ -484,11 +500,7 @@ int MetadataEngine::duplicateCollection(int collectionId, bool copyMetadataOnly)
         id = query.value(0).toInt();
     }
 
-    //create table name hash
-    QByteArray dateArray = QDateTime::currentDateTime().toString().toUtf8();
-    QByteArray hash = QCryptographicHash::hash(dateArray,
-                                               QCryptographicHash::Md5);
-    QString tableName("c" + hash.toHex());
+    const QString tableName = "c" + QUuid::createUuid().toString(QUuid::Id128);
     QString metadataTableName = tableName + "_metadata";
 
     //start transaction to speed up writes
@@ -692,73 +704,67 @@ int MetadataEngine::createField(const QString &fieldName, FieldType type,
                                  const QString &triggerProperties,
                                  int collectionId)
 {
-    QSqlDatabase db = DatabaseManager::getInstance().getDatabase();
-    QSqlQuery query(db);
+    const FieldDefinition definition{fieldName, type, displayProperties, editProperties, triggerProperties, {}};
+    return createField(collectionId, definition);
+}
 
-    int fieldId = getFieldCount(collectionId);
-    QString tableName = getTableName(collectionId);
-    QString metadataTable = tableName + "_metadata";
-    QString dataTypeName = dataTypeSqlName(type);
+int MetadataEngine::createField(int collectionId, const FieldDefinition &definition)
+{
+    auto db = DatabaseManager::getInstance().getDatabase();
+    const int field = getFieldCount(collectionId);
+    const QString table = getTableName(collectionId);
+    if (!field || !db.transaction())
+        return 0;
 
-    //start transaction to speed up writes
-    db.transaction();
-
-    //add column to data table
-    query.exec(QString("ALTER TABLE '%1' ADD '%2' %3").arg(tableName)
-               .arg(fieldId).arg(dataTypeName));
-
-    //update metadata field count
-    int columnCount = fieldId + 1;
-    query.prepare(QString("UPDATE '%1' SET value=:count WHERE key='column_count'")
-                         .arg(metadataTable)); //arg because bindValue() fails
-    query.bindValue(":count", columnCount);
-    query.exec();
-
-    //metadata column pos
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_pos\","
-                       "\"-1;-1\")").arg(metadataTable).arg(fieldId));
-
-    //metadata column size
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_size\","
-                       "\"-1;-1\")").arg(metadataTable).arg(fieldId));
-
-    //metadata display properties
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_display\","
-                       "\"%3\")").arg(metadataTable).arg(fieldId)
-               .arg(displayProperties));
-
-    //metadata edit properties
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_edit\","
-                       "\"%3\")").arg(metadataTable).arg(fieldId)
-               .arg(editProperties));
-
-    //metadata trigger properties
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_trigger\","
-                       "\"%3\")").arg(metadataTable).arg(fieldId)
-               .arg(triggerProperties));
-
-    //metadata column name
-    QString fieldNameEscaped = QString(fieldName).replace("\"", "\"\""); //escape double quotes for SQL
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_name\","
-                       "\"%3\")").arg(metadataTable).arg(fieldId)
-               .arg(fieldNameEscaped));
-
-    //metadata column type
-    query.exec(QString("INSERT INTO '%1' (\"key\",\"value\") VALUES (\"col%2_type\","
-                       "\"%3\")").arg(metadataTable).arg(fieldId)
-               .arg((int) type));
-
-    //commit transaction
-    db.commit();
-
-    //update cached metadata
+    if (!appendField(db, table, field, definition) || !db.commit()) {
+        db.rollback();
+        return 0;
+    }
     updateFieldNameCache();
-
-    //notify the change
     if (collectionId == m_currentCollectionId)
         emit currentCollectionChanged();
+    return field;
+}
 
-    return fieldId;
+int MetadataEngine::stableFieldId(int collectionId, int column) const
+{
+    QSqlQuery query(DatabaseManager::getInstance().getDatabase());
+    query.prepare(QString("SELECT _id FROM \"%1_metadata\" WHERE key=?").arg(getTableName(collectionId)));
+    query.addBindValue(QString("col%1_type").arg(column));
+    return query.exec() && query.next() ? query.value(0).toInt() : 0;
+}
+
+bool MetadataEngine::appendField(const QSqlDatabase &db, const QString &table, int field,
+                                 const FieldDefinition &definition)
+{
+    QSqlQuery query(db);
+    if (!query.exec(QString("ALTER TABLE \"%1\" ADD \"%2\" %3")
+                    .arg(table).arg(field).arg(dataTypeSqlName(definition.type))))
+        return false;
+
+    const QString metadata = table + "_metadata";
+    query.prepare(QString("UPDATE \"%1\" SET value=? WHERE key='column_count'").arg(metadata));
+    query.addBindValue(field + 1);
+    if (!query.exec())
+        return false;
+
+    const QRect rect = definition.layout;
+    const QString position = rect.isValid() ? QString("%1;%2").arg(rect.x()).arg(rect.y()) : "-1;-1";
+    const QString size = rect.isValid() ? QString("%1;%2").arg(rect.width()).arg(rect.height()) : "-1;-1";
+    const QPair<QString, QString> properties[] = {
+        {"pos", position}, {"size", size}, {"display", definition.display},
+        {"edit", definition.edit}, {"trigger", definition.trigger},
+        {"name", definition.name}, {"type", QString::number(definition.type)}
+    };
+    query.prepare(QString("INSERT INTO \"%1\" (key, value) VALUES (?, ?)").arg(metadata));
+    const QString prefix = QString("col%1_").arg(field);
+    for (const auto &property : properties) {
+        query.bindValue(0, prefix + property.first);
+        query.bindValue(1, property.second);
+        if (!query.exec())
+            return false;
+    }
+    return true;
 }
 
 void MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
@@ -1005,8 +1011,8 @@ void MetadataEngine::updateContentFile(int fileId,
     db.transaction();
 
     //update file
-    query.prepare("UPDATE files SET name=:fileName, hash_name=:hashName"
-                  ", date_added=:dateAdded WHERE _id=:id"); //origDirPath should not be changed, so leave it out
+    query.prepare("UPDATE files SET name=:name, hash_name=:hash_name"
+                  ", date_added=:date_added WHERE _id=:id");
     query.bindValue(":name", fileName);
     query.bindValue(":hash_name", hashName);
     query.bindValue(":date_added", dateAdded);
@@ -1123,11 +1129,6 @@ QStringList MetadataEngine::getAllCollectionContentFiles(const int collectionId,
 }
 
 
-void MetadataEngine::setDirtyCurrentColleectionId()
-{
-    m_currentCollectionId = 0;
-}
-
 int MetadataEngine::getCollectionOrder(const int collectionId)
 {
     int order = 0;
@@ -1222,7 +1223,7 @@ MetadataEngine::~MetadataEngine()
 
 QAbstractItemModel* MetadataEngine::createStandardModel(const int collectionId)
 {
-    StandardModel *model = new StandardModel(this, 0);
+    StandardModel *model = new StandardModel(this, collectionId);
 
     //if id is specified, init collection
     if (collectionId) {

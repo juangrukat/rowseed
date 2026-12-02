@@ -22,6 +22,9 @@
 //-----------------------------------------------------------------------------
 
 class QLabel;
+class AudioCapture;
+class QMediaPlayer;
+class QSoundEffect;
 class QVBoxLayout;
 class QToolButton;
 class QTableWidget;
@@ -97,6 +100,11 @@ private:
 
     /** Append the specified file to the files table */
     void addFileToTable(int id, int row);
+    void moveImage(int direction);
+    void toggleRecording();
+    void stopRecording(bool save);
+    void renameRecording();
+    void stopAudioPlayback();
 
     /** Return a list of all files contained in the dir */
     QStringList getAllFilesFromDir(const QString &dirPath);
@@ -110,14 +118,26 @@ private:
     QToolButton *m_addButton;
     QToolButton *m_removeButton;
     QToolButton *m_exportButton;
+    QToolButton *m_moveUp;
+    QToolButton *m_moveDown;
+    QToolButton *m_recordButton;
+    QToolButton *m_cancelCaptureButton;
+    QToolButton *m_stopPlaybackButton;
     FilesTableWidget *m_filesTable;
     QAction *m_deleteAction;
     QAction *m_addAction;
     QAction *m_exportAction;
     QAction *m_openAction;
     QAction *m_openOriginalDirAction;
+    QAction *m_renameRecordingAction;
     MetadataEngine *m_metadataEngine;
     bool m_showType, m_showDate, m_showOrigDirPath;
+    bool m_gallery = false;
+    bool m_audio = false;
+    bool m_video = false;
+    AudioCapture *m_capture = nullptr;
+    QMediaPlayer *m_player = nullptr;
+    QSoundEffect *m_wave = nullptr;
 };
 
 #endif // FILESFORMWIDGET_H

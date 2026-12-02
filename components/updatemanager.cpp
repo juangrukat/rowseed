@@ -37,6 +37,8 @@ UpdateManager::~UpdateManager()
 
 void UpdateManager::checkForUpdates()
 {
+    if (DefinitionHolder::UPDATE_URL.isEmpty())
+        return;
     m_accessManager->get(QNetworkRequest(QUrl(DefinitionHolder::UPDATE_URL)));
 }
 
@@ -47,6 +49,7 @@ void UpdateManager::checkForUpdates()
 
 void UpdateManager::updateResponseSlot(QNetworkReply *reply)
 {
+    reply->deleteLater();
     QString tmp(reply->readAll());
 
     if (tmp.isEmpty()) {

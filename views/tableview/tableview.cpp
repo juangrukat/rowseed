@@ -27,6 +27,8 @@ TableView::TableView(QWidget *parent) :
     m_delegate = new TableViewDelegate(this);
     setItemDelegate(m_delegate);
     setSortingEnabled(true);
+    setAlternatingRowColors(true);
+    setSelectionBehavior(QAbstractItemView::SelectRows);
 
     createContextActions();
 
@@ -172,15 +174,16 @@ bool TableView::edit(const QModelIndex &index, EditTrigger trigger, QEvent *even
 
 void TableView::contextMenuEvent(QContextMenuEvent *event)
 {
+    const bool hasSelection = selectionModel() && selectionModel()->hasSelection();
     QMenu menu(this);
     menu.addAction(m_newRecordContextAction);
-    if (selectionModel()->hasSelection()) {
+    if (hasSelection) {
         menu.addAction(m_duplicateRecordContextAction);
         menu.addAction(m_deleteRecordContextAction);
     }
     menu.addSeparator();
     menu.addAction(m_newFieldContextAction);
-    if (selectionModel()->hasSelection()) {
+    if (hasSelection) {
         menu.addAction(m_modifyFieldContextAction);
         menu.addAction(m_duplicateFieldContextAction);
         menu.addAction(m_deleteFieldContextAction);

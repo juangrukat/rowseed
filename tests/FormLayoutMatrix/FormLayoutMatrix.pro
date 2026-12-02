@@ -4,7 +4,7 @@
 #
 #-------------------------------------------------
 
-QT       += testlib core gui
+QT       += testlib widgets
 
 TARGET = tst_formlayoutmatrixtest
 CONFIG   += console
@@ -15,6 +15,8 @@ TEMPLATE = app
 
 SOURCES += tst_formlayoutmatrixtest.cpp \
     ../../components/formlayoutmatrix.cpp \
+    ../../components/settingsmanager.cpp \
+    ../../utils/definitionholder.cpp \
     ../../widgets/form_widgets/abstractformwidget.cpp \
     ../../widgets/form_widgets/testformwidget.cpp
 DEFINES += SRCDIR=\\\"$$PWD/\\\"

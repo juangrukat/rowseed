@@ -10,12 +10,14 @@
 #include "tableviewdelegate.h"
 #include "editors/imagetypeeditor.h"
 #include "editors/filestypeeditor.h"
+#include "../../widgets/cascadepicker.h"
+#include "../../utils/cascadechoices.h"
 #include "../../utils/formwidgetvalidator.h"
 #include "../../components/metadataengine.h"
 #include "../../utils/metadatapropertiesparser.h"
 #include "../../widgets/mainwindow.h"
+#include "../../models/standardmodel.h"
 #include "../../components/undocommands.h"
-#include "../../components/sync_framework/syncsession.h"
 #include "../../components/filemanager.h"
 #include "tableview.h"
 #include "../../components/alarmmanager.h"
@@ -147,13 +149,16 @@ QWidget* TableViewDelegate::createEditor(QWidget *parent, const QStyleOptionView
         break;
     case MetadataEngine::ComboboxType:
     {
-        QComboBox *c = new QComboBox(parent);
-
-        //load items from display properties
         MetadataEngine *meta = m_metadataEngine;
-        QString displayProperties = meta->getFieldProperties(meta->DisplayProperty,
-                                                             index.column(),
-                                                             meta->getCurrentCollectionId());
+        QString displayProperties = meta->getFieldProperties(meta->DisplayProperty, index.column());
+        if (CascadeChoices::enabled(displayProperties)) {
+            auto *picker = new CascadePicker(parent);
+            picker->setChoices(CascadeChoices::tree(displayProperties));
+            connect(picker, &CascadePicker::selectionEdited, this, &TableViewDelegate::commitAndCloseCustomEditor);
+            e = picker;
+            break;
+        }
+        auto *c = new QComboBox(parent);
         MetadataPropertiesParser displayParser(displayProperties);
         if (displayProperties.size()) {
             QStringList items = displayParser.getValue("items")
@@ -204,7 +209,11 @@ QWidget* TableViewDelegate::createEditor(QWidget *parent, const QStyleOptionView
         break;
     case MetadataEngine::FilesType:
     {
-        FilesTypeEditor *f = new FilesTypeEditor(parent);
+        MetadataPropertiesParser display(m_metadataEngine->getFieldProperties(
+                                             MetadataEngine::DisplayProperty, index.column()));
+        if (display.getValue("audio") == "1")
+            return nullptr;
+        FilesTypeEditor *f = new FilesTypeEditor(display.getValue("gallery") == "1", parent);
         connect(f, SIGNAL(editingFinished()),
                 this, SLOT(commitAndCloseCustomEditor()));
         e = f;
@@ -357,6 +366,7 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
                                                  column);
     FormWidgetValidator validator(metadataEdit, fieldType);
     QVariant data;
+    TableViewDelegateFlags::dataChangedOnLastEdit = false;
 
     //get data from editor
     switch (fieldType) {
@@ -371,7 +381,18 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
         l = qobject_cast<QLineEdit*>(editor);
         if (l) {
             //check if text data is empty
-            if (l->text().isEmpty()) break;
+            if (l->text().trimmed().isEmpty()) break;
+            if (FormWidgetValidator::isStrict(metadataEdit)) {
+                bool ok;
+                const double number = locale.toDouble(l->text(), &ok);
+                if (ok) {
+                    data = number;
+                } else {
+                    QMessageBox::warning(editor, tr("Invalid Input"), tr("Enter a valid number."));
+                    return;
+                }
+                break;
+            }
 
             //determine which of '.' or ',' is decimal point
             if (locale.decimalPoint() == '.')
@@ -418,10 +439,10 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
         break;
     case MetadataEngine::ComboboxType:
     {
-        QComboBox *c;
-        c = qobject_cast<QComboBox*>(editor);
-        if (c)
-            data = c->currentIndex();
+        if (auto *picker = qobject_cast<CascadePicker *>(editor))
+            data = picker->value();
+        else if (auto *combo = qobject_cast<QComboBox *>(editor))
+            data = combo->currentIndex();
     }
         break;
     case MetadataEngine::ProgressType:
@@ -455,6 +476,43 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
         if (t)
             data = t->dateTime();
 
+
+    }
+        break;
+    case MetadataEngine::CreationDateType:
+    case MetadataEngine::ModDateType:
+        //editing not supported
+        return;
+    }
+
+    QString error;
+    if (!validator.validate(data, error)) {
+        QMessageBox::warning(editor, tr("Invalid Input"), error.trimmed());
+        return;
+    }
+
+    const QVariant oldData = index.data(Qt::EditRole);
+    if (oldData == data)
+        return;
+
+    if (!model->setData(index, data)) {
+        auto *records = qobject_cast<StandardModel *>(model);
+        if (records)
+            error = records->editError();
+        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
+                        error.isEmpty() ? tr("Could not save the field.") : error,
+                        QMessageBox::Ok, editor);
+        box.setTextFormat(Qt::PlainText);
+        box.exec();
+        return;
+    }
+
+    TableViewDelegateFlags::dataChangedOnLastEdit = true;
+    if (QUndoStack *stack = MainWindow::getUndoStack()) {
+        stack->push(new ModRecordCommand(m_metadataEngine->getCurrentCollectionId(),
+                                         index.row(), index.column(), oldData, data));
+    }
+    if (fieldType == MetadataEngine::DateType) {
         //get current edit record and field ids
         int recordId = -1;
         int fieldId = -1;
@@ -488,48 +546,6 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
                 }
             }
         }
-    }
-        break;
-    case MetadataEngine::CreationDateType:
-    case MetadataEngine::ModDateType:
-        //editing not supported
-        return;
-    }
-
-    //validate
-    QString errorMessage;
-    bool valid = validator.validate(data, errorMessage);
-
-    if (valid) {
-        //create undo action
-        QVariant oldData = index.data();
-        QVariant newData = data;
-        TableViewDelegateFlags::dataChangedOnLastEdit = oldData != newData;
-        if (TableViewDelegateFlags::dataChangedOnLastEdit) {
-            QUndoStack *stack = MainWindow::getUndoStack();
-            if (stack) {
-                ModRecordCommand *cmd = new ModRecordCommand(
-                            m_metadataEngine->getCurrentCollectionId(),
-                            index.row(), index.column(),
-                            oldData, newData);
-                stack->push(cmd);
-            }
-
-            //sync set local data changed
-            SyncSession::LOCAL_DATA_CHANGED = true;
-
-            model->setData(index, data);
-        }
-    } else {
-        //on invalid input show message
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
     }
 }
 
@@ -576,7 +592,7 @@ void TableViewDelegate::paintTextType(QPainter *painter,
         }
     }
 
-    opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+    (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 }
 
 void TableViewDelegate::paintNumericType(QPainter *painter,
@@ -620,6 +636,16 @@ void TableViewDelegate::paintNumericType(QPainter *painter,
     } else if (v == "scientific") {
         if (!empty)
             dataString = QString::number(index.data().toDouble(), 'e', precision);
+    } else if (v == "currency") {
+        if (!empty) {
+            QString sym = parser.getValue("currencySymbol");
+            if (sym.isEmpty()) sym = "$";
+            const double num = index.data().toDouble();
+            dataString = (num < 0 ? "-" : "") + sym + QLocale().toString(qAbs(num), 'f', precision);
+        }
+    } else if (v == "percentage") {
+        if (!empty)
+            dataString = QString::number(index.data().toDouble(), 'f', precision) + "%";
     } else {
         if (!empty)
             dataString = index.data().toString(); //if display mode not specified
@@ -627,10 +653,11 @@ void TableViewDelegate::paintNumericType(QPainter *painter,
 
     //make use of the correct decimal point char
     QLocale locale;
-    dataString.replace(".", locale.decimalPoint());
+    if (v != "currency")
+        dataString.replace(".", locale.decimalPoint());
 
     opt.text = dataString;
-    opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+    (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 }
 
 void TableViewDelegate::paintCreateDateType(QPainter *painter,
@@ -667,7 +694,7 @@ void TableViewDelegate::paintCreateDateType(QPainter *painter,
     //date as string
     opt.text = index.data().toDateTime().toString(dateFormat);
 
-    opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+    (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 }
 
 void TableViewDelegate::paintCheckboxType(QPainter *painter,
@@ -682,7 +709,7 @@ void TableViewDelegate::paintCheckboxType(QPainter *painter,
     QString dataString = checked ? tr("Yes") : tr("No");
     QStyleOptionViewItem opt(option);
     opt.text = dataString;
-    opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+    (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 #else
     QStyleOptionButton checkboxstyle;
     //center checkbox
@@ -715,6 +742,11 @@ void TableViewDelegate::paintComboboxType(QPainter *painter,
     QString metadata =
             m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty,
                                                  index.column());
+    if (CascadeChoices::enabled(metadata)) {
+        opt.text = CascadeChoices::paths(CascadeChoices::tree(metadata)).value(index.data().toString());
+        (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+        return;
+    }
     MetadataPropertiesParser parser(metadata);
     if (metadata.size() > 0) {
         QString v;
@@ -729,29 +761,66 @@ void TableViewDelegate::paintComboboxType(QPainter *painter,
         //load items from display properties
         QStringList items = parser.getValue("items")
                 .split(',', QString::SkipEmptyParts);
+        const bool multiSelect = parser.getValue("multiSelect") == "1";
+        const bool colorCoded = parser.getValue("colorCoded") == "1";
 
-        //handle default
-        v = parser.getValue("default");
-        if ((!v.isEmpty()) && (itemId == -1)) {
-            bool ok;
-            itemId = v.toInt(&ok);
-            if (!ok) itemId = -1;
+        if (multiSelect) {
+            QStringList labels;
+            int firstIdx = -1;
+            for (const QString &part : index.data().toString().split(',', QString::SkipEmptyParts)) {
+                bool ok = false;
+                int idx = part.trimmed().toInt(&ok);
+                if (ok && idx >= 0 && idx < items.size()) {
+                    if (firstIdx < 0) firstIdx = idx;
+                    QString s = items.at(idx);
+                    s.replace("\\comma", ",").replace("\\colon", ":").replace("\\semicolon", ";")
+                            .replace("\\doublequote", "\"").replace("\\singlequote", "'");
+                    labels.append(s);
+                }
+            }
+            itemString = labels.join(", ");
+            itemId = firstIdx;
+        } else {
+            //handle default
+            v = parser.getValue("default");
+            if ((!v.isEmpty()) && (itemId == -1)) {
+                bool ok;
+                itemId = v.toInt(&ok);
+                if (!ok) itemId = -1;
+            }
+
+            if (itemId >= 0 && itemId < items.size())
+                itemString = items.at(itemId);
+
+            //replace some escape codes
+            itemString.replace("\\comma", ",");
+            itemString.replace("\\colon", ":");
+            itemString.replace("\\semicolon", ";");
+            itemString.replace("\\doublequote", "\"");
+            itemString.replace("\\singlequote", "'");
         }
 
-        if ((itemId != -1) && (itemId < items.size()))
-            itemString = items.at(itemId);
-
-        //replace some escape codes
-        itemString.replace("\\comma", ",");
-        itemString.replace("\\colon", ":");
-        itemString.replace("\\semicolon", ";");
-        itemString.replace("\\doublequote", "\"");
-        itemString.replace("\\singlequote", "'");
+        if (colorCoded && itemId >= 0) {
+            static const char *palette[] = {
+                "#2563EB", "#16A34A", "#D97706", "#DC2626",
+                "#7C3AED", "#0891B2", "#DB2777", "#4B5563"
+            };
+            QPixmap dot(10, 10);
+            dot.fill(Qt::transparent);
+            QPainter dp(&dot);
+            dp.setRenderHint(QPainter::Antialiasing);
+            dp.setPen(Qt::NoPen);
+            dp.setBrush(QColor(palette[itemId % 8]));
+            dp.drawEllipse(1, 1, 8, 8);
+            opt.icon = QIcon(dot);
+            opt.decorationSize = QSize(10, 10);
+            opt.features |= QStyleOptionViewItem::HasDecoration;
+        }
     }
 
     opt.text = itemString;
 
-    opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+    (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 }
 
 void TableViewDelegate::paintProgressType(QPainter *painter,
@@ -766,8 +835,29 @@ void TableViewDelegate::paintProgressType(QPainter *painter,
             m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty,
                                                  index.column());
     MetadataPropertiesParser parser(metadata);
+    bool isRating = false;
     if (metadata.size() > 0) {
-        max = parser.getValue("max").toInt();
+        isRating = (parser.getValue("rating") == "1");
+        int parsedMax = parser.getValue("max").toInt();
+        if (parsedMax > 0)
+            max = parsedMax;
+        else if (isRating)
+            max = 5;
+    }
+
+    if (isRating) {
+        max = qBound(1, max, 10);
+        const int filled = qBound(0, value, max);
+        QString stars;
+        stars.reserve(max);
+        for (int i = 0; i < max; ++i)
+            stars.append(i < filled ? QString::fromUtf8("\xE2\x98\x85")
+                                    : QString::fromUtf8("\xE2\x98\x86"));
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        opt.text = stars;
+        (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
+        return;
     }
 
     QStyleOptionProgressBar progressBarOption;
@@ -807,7 +897,7 @@ void TableViewDelegate::paintImageType(QPainter *painter,
         QStyleOptionViewItem opt(option);
         opt.text = tr("hidden");
         opt.font.setStyle(QFont::StyleItalic);
-        opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+        (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
     } else { // show image
         QStyleOptionViewItem opt(option);
 
@@ -867,13 +957,35 @@ void TableViewDelegate::paintFilesType(QPainter *painter,
     QString dataString = index.data().toString();
     QStyleOptionViewItem opt(option);
 
-    int fileCount = dataString.split(',', QString::SkipEmptyParts).size();
-    //opt.text = tr("%n file(s)", "", fileCount);
-    //BUG workaround: investigate why it doesn't work (http://qt-project.org/doc/qt-4.8/i18n-source-translation.html#handling-plurals)
-    opt.text = (fileCount == 1 )? tr("%1 file").arg(fileCount) :
-                                  tr("%1 files").arg(fileCount);
+    const auto files = dataString.split(',', QString::SkipEmptyParts);
+    const int fileCount = files.size();
+    MetadataPropertiesParser display(m_metadataEngine->getFieldProperties(
+                                         MetadataEngine::DisplayProperty, index.column()));
+    if (display.getValue("gallery") == "1") {
+        opt.text = fileCount == 1 ? tr("1 image") : tr("%1 images").arg(fileCount);
+        if (!files.isEmpty() && !m_hideImages) {
+            QString name, hash, original;
+            QDateTime date;
+            if (m_metadataEngine->getContentFile(files.first().toInt(), name, hash, date, original)) {
+                FileManager manager;
+                const QSize size(qMin(opt.rect.height() - 4, 48), qMin(opt.rect.height() - 4, 48));
+                const auto image = size.isValid() ? FileManager::imagePreview(manager.getFilesDirectory() + hash, size) : QPixmap();
+                if (!image.isNull()) {
+                    opt.icon = QIcon(image);
+                    opt.decorationSize = size;
+                    opt.features |= QStyleOptionViewItem::HasDecoration;
+                }
+            }
+        }
+    } else if (display.getValue("audio") == "1") {
+        opt.text = fileCount == 1 ? tr("1 recording") : tr("%1 recordings").arg(fileCount);
+    } else if (display.getValue("video") == "1") {
+        opt.text = fileCount == 1 ? tr("1 video") : tr("%1 videos").arg(fileCount);
+    } else {
+        opt.text = fileCount == 1 ? tr("1 file") : tr("%1 files").arg(fileCount);
+    }
 
-    opt.widget->style()->drawControl(QStyle::CE_ItemViewItem, &opt, painter);
+    (opt.widget ? opt.widget->style() : QApplication::style())->drawControl(QStyle::CE_ItemViewItem, &opt, painter, opt.widget);
 }
 
 void TableViewDelegate::setTextTypeEditorData(QWidget *editor,
@@ -913,6 +1025,16 @@ void TableViewDelegate::setNumericTypeEditorData(QWidget *editor,
     } else if (v == "scientific") {
         if (!empty)
             dataString = QString::number(index.data().toDouble(), 'e', precision);
+    } else if (v == "currency") {
+        if (!empty) {
+            QString sym = parser.getValue("currencySymbol");
+            if (sym.isEmpty()) sym = "$";
+            const double num = index.data().toDouble();
+            dataString = (num < 0 ? "-" : "") + sym + QLocale().toString(qAbs(num), 'f', precision);
+        }
+    } else if (v == "percentage") {
+        if (!empty)
+            dataString = QString::number(index.data().toDouble(), 'f', precision) + "%";
     } else {
         if (!empty)
             dataString = index.data().toString(); //if display mode not specified
@@ -920,7 +1042,8 @@ void TableViewDelegate::setNumericTypeEditorData(QWidget *editor,
 
     //make use of the correct decimal point char
     QLocale locale;
-    dataString.replace(".", locale.decimalPoint());
+    if (v != "currency")
+        dataString.replace(".", locale.decimalPoint());
 
     lineEdit = qobject_cast<QLineEdit*>(editor);
     if (lineEdit) lineEdit->setText(dataString);
@@ -953,6 +1076,11 @@ void TableViewDelegate::setCheckboxTypeEditorData(QWidget *editor,
 void TableViewDelegate::setComboboxTypeEditorData(QWidget *editor,
                                                   const QModelIndex &index) const
 {
+    if (auto *picker = qobject_cast<CascadePicker *>(editor)) {
+        picker->setValue(index.data().toString());
+        return;
+    }
+
     QComboBox *comboBox;
     comboBox = qobject_cast<QComboBox*>(editor);
     if (comboBox) {

@@ -33,11 +33,13 @@ DateFormWidget::DateFormWidget(QWidget *parent) :
     m_fieldNameLabel = new QLabel("Invalid Name", this);
     m_dateTimeEdit = new QDateTimeEdit(this);
     m_dateTimeEdit->setMinimumDate(QDate(100, 1, 1));
+    m_dateTimeEdit->setCalendarPopup(true);
+    m_dateTimeEdit->setDisplayFormat(QLocale().dateTimeFormat(QLocale::ShortFormat));
     m_mainLayout = new QVBoxLayout(this);
     m_lastValidDateTime = new QDateTime();
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel {color: gray;}");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
     QColor c = PlatformColorService::getHighlightColor();
     QString style;
     //generate style
@@ -45,7 +47,7 @@ DateFormWidget::DateFormWidget(QWidget *parent) :
                 "QDateTimeEdit {"
                 "border-radius: 7px;"
                 "padding: 5px;"
-                "border: 2px solid lightgray;"
+                "border: 1px solid palette(midlight);"
                 "}"
                 );
     style.append(QString(
@@ -95,7 +97,9 @@ void DateFormWidget::clearData()
     m_dateTimeEdit->setDate(QDate::fromString("01/01/0100", "dd/MM/yyyy"));
 
     //clear popup predefined date, if any
-    m_dateTimeEdit->calendarWidget()->setSelectedDate(QDate());
+    if (QCalendarWidget *calendar = m_dateTimeEdit->calendarWidget()) {
+        calendar->setSelectedDate(QDate());
+    }
 }
 
 void DateFormWidget::setData(const QVariant &data)
@@ -106,7 +110,9 @@ void DateFormWidget::setData(const QVariant &data)
 
         //if date not defined (01/01/0100) set calender popup to current date for better UX
         if (data.toDate() == QDate::fromString("01/01/0100", "dd/MM/yyyy")) {
-            m_dateTimeEdit->calendarWidget()->setSelectedDate(QDate::currentDate());
+            if (QCalendarWidget *calendar = m_dateTimeEdit->calendarWidget()) {
+                calendar->setSelectedDate(QDate::currentDate());
+            }
         }
     } else {
         clearData();
@@ -226,7 +232,7 @@ void DateFormWidget::editingFinishedSlot()
 
 void DateFormWidget::setupFocusPolicy()
 {
-    m_dateTimeEdit->setFocusPolicy(Qt::ClickFocus);
+    m_dateTimeEdit->setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(m_dateTimeEdit);
     setFocusPolicy(Qt::StrongFocus);
 }

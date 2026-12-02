@@ -8,6 +8,8 @@
 
 #include "addfielddialog.h"
 #include "ui_addfielddialog.h"
+#include <QHBoxLayout>
+#include <QPushButton>
 #include "textfieldwizard.h"
 #include "numberfieldwizard.h"
 #include "datefieldwizard.h"
@@ -20,6 +22,10 @@
 #include "filesfieldwizard.h"
 #include "urlfieldwizard.h"
 #include "emailfieldwizard.h"
+#include "cascadefieldwizard.h"
+#include "../../utils/cascadechoices.h"
+#include "../../utils/formwidgetvalidator.h"
+#include "../../utils/metadatapropertiesparser.h"
 
 
 //-----------------------------------------------------------------------------
@@ -35,6 +41,17 @@ AddFieldDialog::AddFieldDialog(QWidget *parent) :
     m_fieldId(-1), m_collectionId(-1)
 {
     ui->setupUi(this);
+
+    m_quickAddButton = new QPushButton(tr("Quick Add"), this);
+    m_quickAddButton->setToolTip(tr("Create this field immediately with default settings"));
+    m_quickAddButton->setEnabled(false);
+    if (auto *btnLayout = qobject_cast<QHBoxLayout *>(ui->nextButton->parentWidget()->layout())) {
+        const int idx = btnLayout->indexOf(ui->nextButton);
+        btnLayout->insertWidget(idx >= 0 ? idx : btnLayout->count(), m_quickAddButton);
+    } else if (ui->horizontalLayout) {
+        ui->horizontalLayout->insertWidget(ui->horizontalLayout->indexOf(ui->nextButton), m_quickAddButton);
+    }
+    connect(m_quickAddButton, &QPushButton::clicked, this, &AddFieldDialog::quickAddButtonClicked);
 
     init();
     createConnections();
@@ -54,6 +71,7 @@ void AddFieldDialog::setCreationMode(AbstractFieldWizard::EditMode mode,
         ui->fieldOperationLabel->setText(tr("Create Field"));
         ui->fieldTypeListWidget->setEnabled(true);
         ui->descriptionLabel->setVisible(true);
+        ui->strictCheckBox->setChecked(false);
         break;
     case AbstractFieldWizard::DuplicateEditMode:
         ui->fieldIcon->setPixmap(QPixmap(":/images/icons/duplicatefield.png"));
@@ -144,6 +162,80 @@ void AddFieldDialog::nextButtonClicked()
             m_currentWizard = new EmailFieldWizard(fieldName, this, m_currentMode);
             m_fieldType = MetadataEngine::EmailTextType;
             break;
+        case 12: {
+            auto *gallery = new FilesFieldWizard(fieldName, this, m_currentMode);
+            gallery->setGallery(true);
+            m_currentWizard = gallery;
+            m_fieldType = MetadataEngine::FilesType;
+            break;
+        }
+        case 13:
+            m_currentWizard = new CascadeFieldWizard(fieldName, this, m_currentMode);
+            m_fieldType = MetadataEngine::ComboboxType;
+            break;
+        case 14: {
+            auto *audio = new FilesFieldWizard(fieldName, this, m_currentMode);
+            audio->setAudio(true);
+            m_currentWizard = audio;
+            m_fieldType = MetadataEngine::FilesType;
+            break;
+        }
+        case 15: {
+            auto *phone = new TextFieldWizard(fieldName, this, m_currentMode);
+            phone->setVariant("phone");
+            m_currentWizard = phone;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 16: {
+            auto *rating = new ProgressFieldWizard(fieldName, this, m_currentMode);
+            rating->setRating(true);
+            m_currentWizard = rating;
+            m_fieldType = MetadataEngine::ProgressType;
+            break;
+        }
+        case 17: {
+            auto *markdown = new TextFieldWizard(fieldName, this, m_currentMode);
+            markdown->setVariant("markdown");
+            m_currentWizard = markdown;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 18: {
+            auto *location = new TextFieldWizard(fieldName, this, m_currentMode);
+            location->setVariant("location");
+            m_currentWizard = location;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 19: {
+            auto *section = new TextFieldWizard(fieldName, this, m_currentMode);
+            section->setVariant("section");
+            m_currentWizard = section;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 20: {
+            auto *video = new FilesFieldWizard(fieldName, this, m_currentMode);
+            video->setVideo(true);
+            m_currentWizard = video;
+            m_fieldType = MetadataEngine::FilesType;
+            break;
+        }
+        case 21: {
+            auto *calc = new TextFieldWizard(fieldName, this, m_currentMode);
+            calc->setVariant("calc");
+            m_currentWizard = calc;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 22: {
+            auto *link = new TextFieldWizard(fieldName, this, m_currentMode);
+            link->setVariant("link");
+            m_currentWizard = link;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
         default:
             return;
         }
@@ -239,6 +331,39 @@ void AddFieldDialog::updateFieldDescription()
                                          "on the inline email button"
                                          ));
         break;
+    case 12:
+        ui->descriptionLabel->setText(tr("An ordered gallery of images for each record."));
+        break;
+    case 13:
+        ui->descriptionLabel->setText(tr("A pick list with dependent choices at multiple levels."));
+        break;
+    case 14:
+        ui->descriptionLabel->setText(tr("Record and play multiple audio clips in each record."));
+        break;
+    case 15:
+        ui->descriptionLabel->setText(tr("Phone number field with an inline call button."));
+        break;
+    case 16:
+        ui->descriptionLabel->setText(tr("Star rating field (1 to 10 stars) for scoring records."));
+        break;
+    case 17:
+        ui->descriptionLabel->setText(tr("Multi-line Markdown note with a live formatted preview toggle."));
+        break;
+    case 18:
+        ui->descriptionLabel->setText(tr("Address or latitude, longitude location with a button to open in Maps."));
+        break;
+    case 19:
+        ui->descriptionLabel->setText(tr("Visual section heading divider to organize fields in a form."));
+        break;
+    case 20:
+        ui->descriptionLabel->setText(tr("An ordered list of video clips (MP4, MOV, MKV, WebM) for each record. Double-click a clip to play it."));
+        break;
+    case 21:
+        ui->descriptionLabel->setText(tr("Automatically computed formula field referencing other fields, e.g. [Price] * [Quantity]."));
+        break;
+    case 22:
+        ui->descriptionLabel->setText(tr("Link to a record in another collection and jump straight to it with one click."));
+        break;
     default:
         ui->descriptionLabel->setText(tr("Select a field type from "
                                          "the list on the left"));
@@ -255,7 +380,14 @@ void AddFieldDialog::updateNextButtonState()
     enable = hasSelection && (!isEmpty);
 
     ui->nextButton->setEnabled(enable);
-    if (enable)
+    const int row = ui->fieldTypeListWidget->currentRow();
+    const bool needsConfig = (row == 6 || row == 13 || row == 21 || row == 22);
+    const bool allowQuick = enable && (m_currentMode == AbstractFieldWizard::NewEditMode) && !needsConfig;
+    m_quickAddButton->setVisible(m_currentMode == AbstractFieldWizard::NewEditMode);
+    m_quickAddButton->setEnabled(allowQuick);
+    if (allowQuick)
+        m_quickAddButton->setDefault(true);
+    else if (enable)
         ui->nextButton->setDefault(true);
     else
         ui->cancelButton->setDefault(true);
@@ -273,10 +405,18 @@ void AddFieldDialog::backSlot()
 
 void AddFieldDialog::finishSlot()
 {
-    m_currentWizard->createField(m_fieldType, m_currentMode);
+    if (!m_currentWizard->createField(m_fieldType, m_currentMode, ui->strictCheckBox->isChecked()))
+        return;
 
     cleanDialog();
     accept();
+}
+
+void AddFieldDialog::quickAddButtonClicked()
+{
+    nextButtonClicked();
+    if (m_currentWizard)
+        finishSlot();
 }
 
 void AddFieldDialog::setDefaultNameSlot()
@@ -310,6 +450,17 @@ void AddFieldDialog::init()
     ui->fieldTypeListWidget->addItem(tr("File list"));
     ui->fieldTypeListWidget->addItem(tr("Web Link"));
     ui->fieldTypeListWidget->addItem(tr("Email Address"));
+    ui->fieldTypeListWidget->addItem(tr("Gallery"));
+    ui->fieldTypeListWidget->addItem(tr("Cascading Pick List"));
+    ui->fieldTypeListWidget->addItem(tr("Audio Recordings"));
+    ui->fieldTypeListWidget->addItem(tr("Phone Number"));
+    ui->fieldTypeListWidget->addItem(tr("Rating"));
+    ui->fieldTypeListWidget->addItem(tr("Markdown Note"));
+    ui->fieldTypeListWidget->addItem(tr("Location"));
+    ui->fieldTypeListWidget->addItem(tr("Section Heading"));
+    ui->fieldTypeListWidget->addItem(tr("Video"));
+    ui->fieldTypeListWidget->addItem(tr("Calculation"));
+    ui->fieldTypeListWidget->addItem(tr("Link to Collection"));
 }
 
 void AddFieldDialog::createConnections()
@@ -373,6 +524,41 @@ void AddFieldDialog::loadFieldStartProperties(int fieldId, int collectionId)
     int fieldTypeInList = ((int) (fieldType)) - 1; //-1 cause field type starts at 1
                                                    //but list at 0
 
+    const auto editProperties = meta->getFieldProperties(MetadataEngine::EditProperty, fieldId, collectionId);
+    ui->strictCheckBox->setChecked(FormWidgetValidator::isStrict(editProperties));
+    if (fieldType == MetadataEngine::ComboboxType && CascadeChoices::enabled(
+            meta->getFieldProperties(MetadataEngine::DisplayProperty, fieldId, collectionId)))
+        fieldTypeInList = 13;
+    if (fieldType == MetadataEngine::FilesType) {
+        MetadataPropertiesParser display(meta->getFieldProperties(MetadataEngine::DisplayProperty,
+                                                                       fieldId, collectionId));
+        if (display.getValue("gallery") == "1")
+            fieldTypeInList = 12;
+        else if (display.getValue("audio") == "1")
+            fieldTypeInList = 14;
+        else if (display.getValue("video") == "1")
+            fieldTypeInList = 20;
+    } else if (fieldType == MetadataEngine::TextType) {
+        MetadataPropertiesParser display(meta->getFieldProperties(MetadataEngine::DisplayProperty,
+                                                                       fieldId, collectionId));
+        if (display.getValue("phone") == "1")
+            fieldTypeInList = 15;
+        else if (display.getValue("markdown") == "1")
+            fieldTypeInList = 17;
+        else if (display.getValue("location") == "1")
+            fieldTypeInList = 18;
+        else if (display.getValue("section") == "1")
+            fieldTypeInList = 19;
+        else if (display.getValue("calc") == "1")
+            fieldTypeInList = 21;
+        else if (display.getValue("link") == "1")
+            fieldTypeInList = 22;
+    } else if (fieldType == MetadataEngine::ProgressType) {
+        MetadataPropertiesParser display(meta->getFieldProperties(MetadataEngine::DisplayProperty,
+                                                                       fieldId, collectionId));
+        if (display.getValue("rating") == "1")
+            fieldTypeInList = 16;
+    }
     ui->fieldTypeListWidget->setCurrentRow(fieldTypeInList);
     ui->fieldNameLineEdit->setText(fieldName);
 }

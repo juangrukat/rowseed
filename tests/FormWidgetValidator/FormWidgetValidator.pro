@@ -4,7 +4,7 @@
 #
 #-------------------------------------------------
 
-QT       += testlib sql
+QT       += testlib
 
 QT       -= gui
 
@@ -16,18 +16,11 @@ TEMPLATE = app
 
 
 SOURCES += tst_formwidgetvalidatortest.cpp \
-    ../../components/metadataengine.cpp \
-    ../../components/databasemanager.cpp \
-    ../../models/standardmodel.cpp \
     ../../utils/formwidgetvalidator.cpp \
-    ../../utils/metadatapropertiesparser.cpp \
-    ../../utils/definitionholder.cpp
+    ../../utils/cascadechoices.cpp \
+    ../../utils/metadatapropertiesparser.cpp
 DEFINES += SRCDIR=\\\"$$PWD/\\\"
 
 HEADERS += \
-    ../../components/metadataengine.h \
-    ../../components/databasemanager.h \
-    ../../models/standardmodel.h \
     ../../utils/formwidgetvalidator.h \
-    ../../utils/metadatapropertiesparser.h \
-    ../../utils/definitionholder.h
+    ../../utils/metadatapropertiesparser.h

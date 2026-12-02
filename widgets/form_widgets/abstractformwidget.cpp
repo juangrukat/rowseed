@@ -53,7 +53,7 @@ void AbstractFormWidget::setFieldId(int columnId)
     this->fieldId = columnId;
 }
 
-int AbstractFormWidget::getFieldId()
+int AbstractFormWidget::getFieldId() const
 {
     return this->fieldId;
 }

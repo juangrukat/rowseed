@@ -17,15 +17,14 @@
 //-----------------------------------------------------------------------------
 
 QString DefinitionHolder::VERSION = "2.6";
-QString DefinitionHolder::NAME = "Symphytum";
-QString DefinitionHolder::COMPANY = "giowisys";
-QString DefinitionHolder::DOMAIN_NAME = "giowisys.com";
-QString DefinitionHolder::UPDATE_URL = "https://raw.githubusercontent.com/giowck"
-                                       "/symphytum/master/doc/update/raw_check/latest";
-QString DefinitionHolder::DOWNLOAD_URL = "https://github.com/giowck/symphytum"
-                                         "/blob/master/doc/update/update.md";
-QString DefinitionHolder::HELP_URL = "https://github.com/giowck/symphytum/wiki";
-QString DefinitionHolder::DONATE_URL = "https://github.com/giowck/symphytum/blob/master/doc/donate.md";
+QString DefinitionHolder::NAME = "Rowseed";
+QString DefinitionHolder::SETTINGS_NAME = "Rowseed";
+QString DefinitionHolder::COMPANY = "Rowseed";
+QString DefinitionHolder::DOMAIN_NAME = "rowseed.org";
+QString DefinitionHolder::UPDATE_URL = "";
+QString DefinitionHolder::DOWNLOAD_URL = "";
+QString DefinitionHolder::HELP_URL = "";
+QString DefinitionHolder::DONATE_URL = "";
 int DefinitionHolder::SOFTWARE_BUILD = 11;
 int DefinitionHolder::DATABASE_VERSION = 4;
 bool DefinitionHolder::APP_STORE = false;
@@ -33,8 +32,7 @@ bool DefinitionHolder::APPIMAGE_LINUX = false;
 bool DefinitionHolder::WIN_PORTABLE = false;
 bool DefinitionHolder::SNAP_LINUX = false;
 QString DefinitionHolder::COPYRIGHT =
-        QString("Copyright &copy; 2014-%1 Symphytum Developers"
-                "<br />Copyright &copy; 2012-2014 GIOWISYS Software UG (haftungsbeschr%2nkt)")
-        .arg(QDate::currentDate().toString("yyyy"))
-        .arg(QChar(228)); // 228=umlaut a
+        QString("Copyright &copy; %1 Rowseed Contributors (GNU AGPLv3)"
+                "<br />Based on Symphytum &copy; 2012-2020 GIOWISYS Software UG &amp; Symphytum Developers (BSD-2-Clause)")
+        .arg(QDate::currentDate().toString("yyyy"));
 

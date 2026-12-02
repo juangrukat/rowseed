@@ -8,7 +8,12 @@
 
 #include "abstractfieldwizard.h"
 #include "../../components/undocommands.h"
-#include "../../components/sync_framework/syncsession.h"
+#include "../../components/databasemanager.h"
+#include "../../utils/formwidgetvalidator.h"
+#include "../../utils/cascadechoices.h"
+#include <QMessageBox>
+#include <QSqlError>
+#include <QSqlQuery>
 #include "../mainwindow.h"
 
 #include <QtWidgets/QUndoCommand>
@@ -38,8 +43,8 @@ void AbstractFieldWizard::loadField(const int fieldId, const int collectionId)
     m_collectionId = collectionId;
 }
 
-void AbstractFieldWizard::createField(MetadataEngine::FieldType fieldType,
-                                      EditMode mode)
+bool AbstractFieldWizard::createField(MetadataEngine::FieldType fieldType,
+                                      EditMode mode, bool strict)
 {
     MetadataEngine *meta = &MetadataEngine::getInstance();
     int fieldId = m_fieldId;
@@ -62,6 +67,39 @@ void AbstractFieldWizard::createField(MetadataEngine::FieldType fieldType,
     getFieldProperties(displayProperties,
                        editProperties,
                        triggerProperties);
+
+    if (strict)
+        editProperties.append("strict:1;");
+
+    if (mode == ModifyEditMode && (strict || CascadeChoices::enabled(displayProperties))) {
+        QSqlQuery rows(DatabaseManager::getInstance().getDatabase());
+        const QString table = meta->getTableName(m_collectionId);
+        if (!rows.exec(QString("SELECT _id, \"%1\" FROM \"%2\" ORDER BY _id")
+                       .arg(fieldId).arg(table))) {
+            QMessageBox::warning(this, tr("Strict mode"), tr("Could not check existing records."));
+            return false;
+        }
+        while (rows.next()) {
+            const auto reason = FormWidgetValidator::strictError(fieldType, rows.value(1),
+                                                                editProperties, displayProperties);
+            if (!reason.isEmpty()) {
+                QMessageBox box(QMessageBox::Warning, tr("Strict mode"),
+                                tr("Correct record ID %1 in field “%2” before saving this rule. %3")
+                                .arg(rows.value(0).toString(), m_fieldName, reason),
+                                QMessageBox::Ok, this);
+                box.setTextFormat(Qt::PlainText);
+                box.exec();
+                return false;
+            }
+        }
+        if (rows.lastError().isValid()) {
+            QMessageBox::warning(this, tr("Strict mode"), tr("Could not finish checking existing records."));
+            return false;
+        }
+    }
+
+    if (!applyFieldChanges())
+        return false;
 
     if (mode == AbstractFieldWizard::NewEditMode) {
         fieldId = meta->createField(m_fieldName, fieldType, displayProperties,
@@ -86,8 +124,8 @@ void AbstractFieldWizard::createField(MetadataEngine::FieldType fieldType,
                                     editProperties, triggerProperties);
     }
 
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
+    if (fieldId <= 0)
+        return false;
 
     //create undo action
     QUndoStack *stack = MainWindow::getUndoStack();
@@ -118,6 +156,7 @@ void AbstractFieldWizard::createField(MetadataEngine::FieldType fieldType,
         }
         stack->push(command);
     }
+    return true;
 }
 
 //-----------------------------------------------------------------------------

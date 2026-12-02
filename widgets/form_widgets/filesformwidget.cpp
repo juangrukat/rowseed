@@ -8,8 +8,8 @@
 
 #include "filesformwidget.h"
 #include "../../components/metadataengine.h"
-#include "../../components/sync_framework/syncsession.h"
 #include "../../components/filemanager.h"
+#include "../../components/audiocapture.h"
 #include "../../utils/metadatapropertiesparser.h"
 #include "../../utils/formwidgetvalidator.h"
 #include "../mainwindow.h"
@@ -22,6 +22,9 @@
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QFileDialog>
 #include <QtCore/QDir>
+#include <QtCore/QProcess>
+#include <QtWidgets/QPushButton>
+#include <QtWidgets/QShortcut>
 #include <QtCore/QFile>
 #include <QtCore/QDateTime>
 #include <QtWidgets/QProgressDialog>
@@ -45,6 +48,14 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QUndoStack>
 #include <QtGui/QDrag>
+#include <QDialog>
+#include <QImageReader>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMediaPlayer>
+#include <QSoundEffect>
+#include <QMimeDatabase>
+#include <algorithm>
 
 
 //-----------------------------------------------------------------------------
@@ -122,14 +133,14 @@ FilesFormWidget::FilesFormWidget(QWidget *parent) :
     m_fieldNameLabel = new QLabel("Invalid Name", this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel {color: gray;}");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
 
     //no files label
     m_noFilesLabel = new QLabel(this);
     m_noFilesLabel->setWordWrap(true);
     m_noFilesLabel->setText(tr("<i>No files present<br>Drag files here to import "
                                " them or click the add button</i>"));
-    m_noFilesLabel->setStyleSheet("QLabel {color: gray;}");
+    m_noFilesLabel->setStyleSheet("QLabel { color: palette(mid); }");
     m_noFilesLabel->setAlignment(Qt::AlignCenter);
     m_noFilesLabel->setSizePolicy(QSizePolicy::MinimumExpanding,
                                   QSizePolicy::MinimumExpanding);
@@ -149,6 +160,33 @@ FilesFormWidget::FilesFormWidget(QWidget *parent) :
     toolbarLayout->addWidget(m_addButton);
     toolbarLayout->addWidget(m_removeButton);
     toolbarLayout->addWidget(m_exportButton);
+    m_moveUp = new QToolButton(toolbarFrame);
+    m_moveDown = new QToolButton(toolbarFrame);
+    m_moveUp->setIcon(QIcon(":/images/icons/up.png"));
+    m_moveDown->setIcon(QIcon(":/images/icons/down.png"));
+    m_moveUp->setToolTip(tr("Move image up"));
+    m_moveDown->setToolTip(tr("Move image down"));
+    m_moveUp->hide();
+    m_moveDown->hide();
+    toolbarLayout->addWidget(m_moveUp);
+    toolbarLayout->addWidget(m_moveDown);
+    m_recordButton = new QToolButton(toolbarFrame);
+    m_recordButton->setText(tr("Record"));
+    m_recordButton->setToolTip(tr("Record audio"));
+    m_cancelCaptureButton = new QToolButton(toolbarFrame);
+    m_cancelCaptureButton->setText(tr("Discard"));
+    m_cancelCaptureButton->setToolTip(tr("Discard this recording"));
+    m_stopPlaybackButton = new QToolButton(toolbarFrame);
+    m_stopPlaybackButton->setText(tr("Stop playback"));
+    for (auto *button : {m_recordButton, m_cancelCaptureButton, m_stopPlaybackButton}) {
+        button->hide();
+        toolbarLayout->addWidget(button);
+    }
+    connect(m_recordButton, &QToolButton::clicked, this, &FilesFormWidget::toggleRecording);
+    connect(m_cancelCaptureButton, &QToolButton::clicked, this, [this] { stopRecording(false); });
+    connect(m_stopPlaybackButton, &QToolButton::clicked, this, &FilesFormWidget::stopAudioPlayback);
+    connect(m_moveUp, &QToolButton::clicked, this, [this] { moveImage(-1); });
+    connect(m_moveDown, &QToolButton::clicked, this, [this] { moveImage(1); });
     toolbarLayout->addStretch();
     toolbarLayout->setSpacing(0);
     toolbarLayout->setContentsMargins(0, 0, 0, 0);
@@ -179,6 +217,8 @@ FilesFormWidget::FilesFormWidget(QWidget *parent) :
     m_exportAction = new QAction(tr("Export files to..."), this);
     m_openAction = new QAction(tr("Open file"), this);
     m_openOriginalDirAction = new QAction(tr("Open original directory path"), this);
+    m_renameRecordingAction = new QAction(tr("Rename recording"), this);
+    connect(m_renameRecordingAction, &QAction::triggered, this, &FilesFormWidget::renameRecording);
 
     //context menu connections
     connect(m_addAction, SIGNAL(triggered()),
@@ -230,6 +270,8 @@ QString FilesFormWidget::getFieldName() const
 
 void FilesFormWidget::clearData()
 {
+    stopRecording(false);
+    stopAudioPlayback();
     m_filesTable->setColumnCount(0);
     m_filesTable->setRowCount(0);
     m_filesTable->clear();
@@ -239,6 +281,8 @@ void FilesFormWidget::clearData()
 
 void FilesFormWidget::setData(const QVariant &data)
 {
+    stopRecording(false);
+    stopAudioPlayback();
     if (!data.isNull()) {
         QStringList idList = data.toString().split(',',
                                                    QString::SkipEmptyParts);
@@ -249,6 +293,7 @@ void FilesFormWidget::setData(const QVariant &data)
         if (m_showType) columns++;
         if (m_showDate) columns++;
         if (m_showOrigDirPath) columns++;
+        if (m_audio) columns++;
         m_filesTable->setRowCount(rows);
         m_filesTable->setColumnCount(columns);
         m_filesTable->setColumnHidden(0, true); //hide ID column
@@ -281,8 +326,10 @@ QVariant FilesFormWidget::getData() const
     int rows = m_filesTable->rowCount();
     for (int i = 0; i < rows; i++) {
         QTableWidgetItem *item = m_filesTable->item(i, 0);
-        idString.append(item->text());
-        idString.append(",");
+        if (item) {
+            idString.append(item->text());
+            idString.append(",");
+        }
     }
 
     return idString;
@@ -293,11 +340,39 @@ void FilesFormWidget::loadMetadataDisplayProperties(const QString &metadata)
     MetadataPropertiesParser parser(metadata);
     if (metadata.size() == 0) return;
 
+    m_gallery = parser.getValue("gallery") == "1";
+    m_audio = parser.getValue("audio") == "1";
+    m_video = parser.getValue("video") == "1";
+    if (m_audio) {
+        m_noFilesLabel->setText(tr("Record a clip or add an audio file."));
+        m_addButton->setToolTip(tr("Add audio files"));
+        m_openAction->setText(tr("Play recording"));
+        m_recordButton->show();
+    }
+    if (m_gallery) {
+        m_noFilesLabel->setText(tr("Drag images here or use the add button."));
+        m_addButton->setToolTip(tr("Add images"));
+        m_openAction->setText(tr("Preview image"));
+        m_moveUp->show();
+        m_moveDown->show();
+        m_filesTable->setIconSize(QSize(80, 56));
+        m_filesTable->verticalHeader()->setDefaultSectionSize(60);
+    }
+    if (m_video) {
+        m_noFilesLabel->setText(tr("Drag videos here or use the add button."));
+        m_addButton->setToolTip(tr("Add videos"));
+        m_openAction->setText(tr("Play video"));
+        m_moveUp->show();
+        m_moveDown->show();
+        m_filesTable->setIconSize(QSize(80, 56));
+        m_filesTable->verticalHeader()->setDefaultSectionSize(60);
+    }
+
     if (parser.getValue("showFileType") == "1")
         m_showType = true;
-    if (parser.getValue("showAddedDate") == "1")
+    if (m_audio || parser.getValue("showAddedDate") == "1")
         m_showDate = true;
-    if (parser.getValue("showOrigDirPath") == "1")
+    if (!m_audio && parser.getValue("showOrigDirPath") == "1")
         m_showOrigDirPath = true;
 }
 
@@ -315,13 +390,13 @@ void FilesFormWidget::contextMenuEvent(QContextMenuEvent *event)
     }
 
     QMenu menu(this);
-    if (!SyncSession::IS_READ_ONLY)
-        menu.addAction(m_addAction);
+    menu.addAction(m_addAction);
     if (m_filesTable->selectionModel()->selectedRows().size() > 0) {
         menu.addAction(m_openAction);
+        if (m_audio)
+            menu.addAction(m_renameRecordingAction);
         menu.addAction(m_exportAction);
-        if (!SyncSession::IS_READ_ONLY)
-            menu.addAction(m_deleteAction);
+        menu.addAction(m_deleteAction);
         if (m_showOrigDirPath) {
             menu.addSeparator();
             menu.addAction(m_openOriginalDirAction);
@@ -348,32 +423,13 @@ void FilesFormWidget::dragEnterEvent(QDragEnterEvent *event)
 
 void FilesFormWidget::dropEvent(QDropEvent *event)
 {
-    if (SyncSession::IS_READ_ONLY) {
-        //on invalid input show message
-        QString errorMessage;
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
     if (event->mimeData()->hasUrls()) {
         QList<QUrl> urls = event->mimeData()->urls();
         QStringList fileList;
 
         foreach (QUrl url, urls) {
-            QString filePath = url.path();
-#ifdef Q_OS_WIN
-            filePath.remove(0, 1); //on windows: /C:/file_path is returned from mime
-#endif // Q_OS_WIN
-            fileList.append(filePath);
+            if (url.isLocalFile())
+                fileList.append(url.toLocalFile());
         }
 
         importFiles(fileList);
@@ -418,30 +474,23 @@ void FilesFormWidget::updateToolActions()
 
     m_removeButton->setEnabled(selection);
     m_exportButton->setEnabled(selection);
+    const auto rows = m_filesTable->selectionModel()->selectedRows();
+    const int row = rows.size() == 1 ? rows.first().row() : -1;
+    m_moveUp->setEnabled(row > 0);
+    m_moveDown->setEnabled(row >= 0 && row + 1 < m_filesTable->rowCount());
 }
 
 void FilesFormWidget::addButtonClicked()
 {
-    if (SyncSession::IS_READ_ONLY) {
-        //on invalid input show message
-        QString errorMessage;
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
     QStringList files = QFileDialog::getOpenFileNames(this,
-                                                      tr("Import Files"),
-                                                      QDir::homePath()
-                                                      );
+                                                      m_gallery ? tr("Import Images")
+                                                                : m_video ? tr("Import Videos")
+                                                                          : m_audio ? tr("Import Audio")
+                                                                                    : tr("Import Files"),
+                                                      QDir::homePath(),
+                                                      m_gallery ? FileManager::imageFilter()
+                                                                : m_video ? tr("Videos (*.mp4 *.mov *.m4v *.mkv *.avi *.webm);;All Files (*)")
+                                                                          : m_audio ? tr("Audio (*.wav *.m4a *.mp3 *.ogg *.flac *.aac *.aiff)") : QString());
     if (files.isEmpty())
         return;
 
@@ -450,22 +499,6 @@ void FilesFormWidget::addButtonClicked()
 
 void FilesFormWidget::removeButtonClicked()
 {
-    if (SyncSession::IS_READ_ONLY) {
-        //on invalid input show message
-        QString errorMessage;
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
     //ask for confirmation
     QMessageBox box(QMessageBox::Warning, tr("Delete Files"),
                     tr("Are you sure you want to delete the selected files?"
@@ -490,6 +523,8 @@ void FilesFormWidget::removeButtonClicked()
 
     FileManager fm(this);
     QEventLoop waitLoop(this);
+    bool removed = false;
+    connect(&fm, &FileManager::removeFileCompletedSignal, this, [&removed] { removed = true; });
     connect(&fm, SIGNAL(removeFileCompletedSignal(QString)),
             &waitLoop, SLOT(quit()));
     connect(&fm, SIGNAL(fileOpFailed()),
@@ -528,11 +563,12 @@ void FilesFormWidget::removeButtonClicked()
         m_metadataEngine->getContentFile(id, fileName, hashName, dateAdded, origDirPath);
 
         //remove file
+        removed = false;
         fm.startRemoveFile(hashName);
         waitLoop.exec(); //wait until fm completes
 
-        //remove from table
-        m_filesTable->removeRow(row);
+        if (removed)
+            m_filesTable->removeRow(row);
     }
 
     validateData();
@@ -622,7 +658,96 @@ void FilesFormWidget::fileItemDoubleClicked()
                                          dateAdded,
                                          origDirPath);
         FileManager fm(this);
-        fm.openContentFile(hashName);
+        if (m_audio) {
+            stopAudioPlayback();
+            const auto path = fm.getFilesDirectory() + hashName;
+            const auto source = QUrl::fromLocalFile(path);
+            if (path.endsWith(".wav", Qt::CaseInsensitive)) {
+                if (!m_wave) {
+                    m_wave = new QSoundEffect(this);
+                    connect(m_wave, &QSoundEffect::playingChanged, this, [this] {
+                        m_stopPlaybackButton->setVisible(m_wave->isPlaying());
+                    });
+                    connect(m_wave, &QSoundEffect::statusChanged, this, [this] {
+                        if (m_wave->status() == QSoundEffect::Error)
+                            QMessageBox::warning(this, tr("Playback"), tr("This audio clip could not be played."));
+                    });
+                }
+                m_wave->setSource(source);
+                m_wave->play();
+                return;
+            }
+            if (!m_player) {
+                m_player = new QMediaPlayer(this);
+                connect(m_player, &QMediaPlayer::stateChanged, this, [this](QMediaPlayer::State state) {
+                    m_stopPlaybackButton->setVisible(state == QMediaPlayer::PlayingState);
+                });
+                connect(m_player, QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error), this,
+                        [this](QMediaPlayer::Error error) {
+                    if (error != QMediaPlayer::NoError)
+                        QMessageBox::warning(this, tr("Playback"), tr("This audio clip could not be played."));
+                });
+            }
+            m_player->setMedia(source);
+            m_player->play();
+        } else if (m_gallery) {
+            struct PhotoItem { QString name; QString path; };
+            QVector<PhotoItem> photos;
+            for (int r = 0; r < m_filesTable->rowCount(); ++r) {
+                bool rowOk = false;
+                int rid = m_filesTable->item(r, 0) ? m_filesTable->item(r, 0)->text().toInt(&rowOk) : 0;
+                if (!rowOk) continue;
+                QString fn, hn, od;
+                QDateTime da;
+                if (m_metadataEngine->getContentFile(rid, fn, hn, da, od))
+                    photos.append({fn, fm.getFilesDirectory() + hn});
+            }
+            if (photos.isEmpty())
+                return;
+            int currentIdx = qBound(0, row, photos.size() - 1);
+
+            QDialog preview(this);
+            preview.resize(900, 680);
+            auto *layout = new QVBoxLayout(&preview);
+            auto *label = new QLabel(&preview);
+            label->setAlignment(Qt::AlignCenter);
+            layout->addWidget(label, 1);
+
+            auto *nav = new QHBoxLayout;
+            auto *prevBtn = new QPushButton(tr("← Previous"), &preview);
+            auto *caption = new QLabel(&preview);
+            caption->setAlignment(Qt::AlignCenter);
+            auto *nextBtn = new QPushButton(tr("Next →"), &preview);
+            nav->addWidget(prevBtn);
+            nav->addWidget(caption, 1);
+            nav->addWidget(nextBtn);
+            layout->addLayout(nav);
+
+            auto showAt = [&](int idx) {
+                currentIdx = qBound(0, idx, photos.size() - 1);
+                const auto &item = photos.at(currentIdx);
+                const QPixmap img = FileManager::imagePreview(item.path, QSize(860, 580));
+                if (img.isNull())
+                    label->setText(tr("This image could not be opened."));
+                else
+                    label->setPixmap(img);
+                preview.setWindowTitle(item.name);
+                caption->setText(tr("%1 of %2 — %3").arg(currentIdx + 1).arg(photos.size()).arg(item.name));
+                prevBtn->setEnabled(currentIdx > 0);
+                nextBtn->setEnabled(currentIdx + 1 < photos.size());
+            };
+            connect(prevBtn, &QPushButton::clicked, &preview, [&] { showAt(currentIdx - 1); });
+            connect(nextBtn, &QPushButton::clicked, &preview, [&] { showAt(currentIdx + 1); });
+            auto *leftKey = new QShortcut(QKeySequence(Qt::Key_Left), &preview);
+            auto *rightKey = new QShortcut(QKeySequence(Qt::Key_Right), &preview);
+            connect(leftKey, &QShortcut::activated, &preview, [&] { if (currentIdx > 0) showAt(currentIdx - 1); });
+            connect(rightKey, &QShortcut::activated, &preview, [&] { if (currentIdx + 1 < photos.size()) showAt(currentIdx + 1); });
+
+            showAt(currentIdx);
+            preview.exec();
+        } else {
+            fm.openContentFile(hashName);
+        }
     }
 }
 
@@ -667,7 +792,7 @@ void FilesFormWidget::addHashNameToTable(const QString &hashName)
 
 void FilesFormWidget::setupFocusPolicy()
 {
-    m_addButton->setFocusPolicy(Qt::ClickFocus);
+    m_addButton->setFocusPolicy(Qt::StrongFocus);
     m_removeButton->setFocusPolicy(Qt::ClickFocus);
     m_exportButton->setFocusPolicy(Qt::ClickFocus);
 
@@ -707,6 +832,25 @@ void FilesFormWidget::importFiles(const QStringList &list)
             fileList.removeAll(path);
         }
     }
+
+    if (m_gallery) {
+        const int imported = fileList.size();
+        fileList.erase(std::remove_if(fileList.begin(), fileList.end(), [](const QString &file) {
+            return !QImageReader(file).canRead();
+        }), fileList.end());
+        if (fileList.size() != imported)
+            QMessageBox::information(this, tr("Import images"), tr("Unreadable or unsupported files were skipped."));
+    }
+    if (m_audio) {
+        const QMimeDatabase mime;
+        fileList.erase(std::remove_if(fileList.begin(), fileList.end(), [&mime](const QString &file) {
+            return !mime.mimeTypeForFile(file, QMimeDatabase::MatchContent).name().startsWith("audio/");
+        }), fileList.end());
+        if (fileList.isEmpty())
+            QMessageBox::information(this, tr("Import audio"), tr("Choose a supported audio file."));
+    }
+    if (fileList.isEmpty())
+        return;
 
     int count = fileList.size();
 
@@ -754,6 +898,24 @@ void FilesFormWidget::addFileToTable(int id, int row)
 
     QFileInfo info(filesDir + hashName);
     QIcon icon = iconProvider.icon(info);
+    if (m_gallery) {
+        const auto thumbnail = FileManager::imagePreview(info.filePath(), QSize(80, 56));
+        if (!thumbnail.isNull())
+            icon = QIcon(thumbnail);
+    }
+#ifdef Q_OS_MAC
+    else if (m_video && info.exists()) {
+        const QString thumbDir = QDir::tempPath() + "/rowseed-vthumbs";
+        QDir().mkpath(thumbDir);
+        const QString expectedPng = thumbDir + "/" + info.fileName() + ".png";
+        if (!QFileInfo::exists(expectedPng)) {
+            QProcess::execute("/usr/bin/qlmanage", {"-t", "-s", "160", "-o", thumbDir, info.filePath()});
+        }
+        const auto thumbnail = FileManager::imagePreview(expectedPng, QSize(80, 56));
+        if (!thumbnail.isNull())
+            icon = QIcon(thumbnail);
+    }
+#endif
     QTableWidgetItem *idItem = new QTableWidgetItem(icon,
                                                     QString::number(id));
     m_filesTable->setItem(row, 0, idItem);
@@ -772,6 +934,12 @@ void FilesFormWidget::addFileToTable(int id, int row)
         else pos = 2;
         m_filesTable->setItem(row, pos, dateItem);
     }
+    if (m_audio) {
+        const qint64 seconds = AudioCapture::durationMs(info.filePath()) / 1000;
+        const QString duration = seconds > 0 ? QString("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0'))
+                                             : tr("—");
+        m_filesTable->setItem(row, m_filesTable->columnCount() - 1, new QTableWidgetItem(duration));
+    }
     if (m_showOrigDirPath) {
         QTableWidgetItem *origDirItem = new QTableWidgetItem(origDirPath);
         int pos = 2;
@@ -779,6 +947,99 @@ void FilesFormWidget::addFileToTable(int id, int row)
         if (m_showDate) pos++;
         m_filesTable->setItem(row, pos, origDirItem);
     }
+}
+
+void FilesFormWidget::stopAudioPlayback()
+{
+    if (m_player)
+        m_player->stop();
+    if (m_wave)
+        m_wave->stop();
+}
+
+void FilesFormWidget::toggleRecording()
+{
+    if (!m_audio)
+        return;
+    if (m_capture) {
+        stopRecording(true);
+        return;
+    }
+    stopAudioPlayback();
+    auto *capture = new AudioCapture(this);
+    if (!capture->start()) {
+        const auto message = capture->errorText();
+        delete capture;
+        QMessageBox::warning(this, tr("Recording"), message);
+        return;
+    }
+    m_capture = capture;
+    m_recordButton->setText(tr("Save clip"));
+    m_cancelCaptureButton->show();
+    connect(capture, &AudioCapture::captureFailed, this, [this, capture](const QString &message) {
+        if (m_capture == capture) {
+            stopRecording(false);
+            QMessageBox::warning(this, tr("Recording"), message);
+        }
+    });
+}
+
+void FilesFormWidget::stopRecording(bool save)
+{
+    auto *capture = m_capture;
+    if (!capture)
+        return;
+    m_capture = nullptr;
+    m_recordButton->setText(tr("Record"));
+    m_cancelCaptureButton->hide();
+    if (save) {
+        const auto file = capture->finish();
+        if (file.isEmpty())
+            QMessageBox::warning(this, tr("Recording"), capture->errorText());
+        else
+            importFiles({file});
+    } else {
+        capture->cancel();
+    }
+    capture->deleteLater();
+}
+
+void FilesFormWidget::renameRecording()
+{
+    const int row = m_filesTable->currentRow();
+    if (!m_audio || row < 0 || !m_filesTable->item(row, 0))
+        return;
+    const int id = m_filesTable->item(row, 0)->text().toInt();
+    QString name, hash, origin;
+    QDateTime date;
+    if (!m_metadataEngine->getContentFile(id, name, hash, date, origin))
+        return;
+    bool accepted;
+    const QString edited = QInputDialog::getText(this, tr("Rename recording"), tr("Name"),
+                                                  QLineEdit::Normal, name, &accepted).trimmed();
+    if (accepted && !edited.isEmpty() && QFileInfo(edited).fileName() == edited) {
+        m_metadataEngine->updateContentFile(id, edited, hash, date);
+        m_filesTable->item(row, 1)->setText(edited);
+    }
+}
+
+void FilesFormWidget::moveImage(int direction)
+{
+    const auto rows = m_filesTable->selectionModel()->selectedRows();
+    if (!m_gallery || rows.size() != 1)
+        return;
+    const int row = rows.first().row();
+    const int target = row + direction;
+    if (target < 0 || target >= m_filesTable->rowCount())
+        return;
+    for (int column = 0; column < m_filesTable->columnCount(); ++column) {
+        auto *first = m_filesTable->takeItem(row, column);
+        auto *second = m_filesTable->takeItem(target, column);
+        m_filesTable->setItem(row, column, second);
+        m_filesTable->setItem(target, column, first);
+    }
+    m_filesTable->selectRow(target);
+    validateData();
 }
 
 QStringList FilesFormWidget::getAllFilesFromDir(const QString &dirPath)

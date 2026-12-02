@@ -11,9 +11,16 @@
 
 #include "../components/metadataengine.h"
 #include "../components/databasemanager.h"
-#include "../components/sync_framework/syncsession.h"
 
 #include <QtSql/QSqlQuery>
+#include <QtCore/QDateTime>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QUrl>
+#include <QtWidgets/QComboBox>
+#include <QtWidgets/QDialogButtonBox>
+#include <QtWidgets/QFormLayout>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QVBoxLayout>
 #include <QtWidgets/QFileDialog>
 #include <QtGui/QDesktopServices>
 #include <QtCore/QFile>
@@ -148,6 +155,91 @@ void ImportDialog::importCSVButtonClicked()
         return;
     }
 
+    //read all rows so we can auto-detect column types and let the user confirm
+    QVector<QStringList> allRows;
+    while (!in.atEnd()) {
+        QStringList row = parseCSVLine(readCSVLine(&in, embeddedEscape), separator, embeddedEscape);
+        if (row.size() == headers.size())
+            allRows.append(row);
+    }
+    fileCvs.close();
+
+    auto detectType = [&](int col) -> QString {
+        int seen = 0, nBool = 0, nCurr = 0, nNum = 0, nDate = 0, nUrl = 0, nEmail = 0;
+        static const QRegularExpression emailRe(R"(\A[^\s@]+@[^\s@.]+\.[^\s@]+\z)");
+        static const QRegularExpression currRe(R"(\A-?[$€£¥]\s*[\d,]+(?:\.\d+)?\z)");
+        const int sampleLimit = qMin(50, allRows.size());
+        for (int r = 0; r < sampleLimit; ++r) {
+            const QString val = allRows.at(r).at(col).trimmed();
+            if (val.isEmpty()) continue;
+            ++seen;
+            const QString low = val.toLower();
+            if (low == "true" || low == "false" || low == "yes" || low == "no" || low == "0" || low == "1")
+                ++nBool;
+            if (currRe.match(val).hasMatch())
+                ++nCurr;
+            bool numOk = false;
+            QString cleaned = val;
+            cleaned.remove(',');
+            cleaned.toDouble(&numOk);
+            if (numOk) ++nNum;
+            if (QDateTime::fromString(val, Qt::ISODate).isValid() || QDate::fromString(val, Qt::ISODate).isValid())
+                ++nDate;
+            if (val.startsWith("http://") || val.startsWith("https://"))
+                ++nUrl;
+            if (emailRe.match(val).hasMatch())
+                ++nEmail;
+        }
+        if (seen == 0) return "text";
+        if (nUrl == seen) return "url";
+        if (nEmail == seen) return "email";
+        if (nDate == seen) return "date";
+        if (nCurr == seen) return "currency";
+        if (nBool == seen && nNum < seen) return "checkbox";
+        if (nNum == seen) return "number";
+        return "text";
+    };
+
+    //let user review/override detected column types
+    QDialog typeDialog(this);
+    typeDialog.setWindowTitle(tr("CSV Column Types"));
+    typeDialog.resize(440, 360);
+    auto *dlgLayout = new QVBoxLayout(&typeDialog);
+    auto *scroll = new QScrollArea(&typeDialog);
+    scroll->setWidgetResizable(true);
+    auto *formHost = new QWidget(scroll);
+    auto *form = new QFormLayout(formHost);
+    QVector<QComboBox *> typeCombos;
+    for (int i = 0; i < headers.size(); ++i) {
+        auto *combo = new QComboBox(formHost);
+        combo->addItem(tr("Text"), "text");
+        combo->addItem(tr("Number"), "number");
+        combo->addItem(tr("Currency ($)"), "currency");
+        combo->addItem(tr("Date"), "date");
+        combo->addItem(tr("Checkbox"), "checkbox");
+        combo->addItem(tr("Web Link"), "url");
+        combo->addItem(tr("Email Address"), "email");
+        combo->addItem(tr("Phone Number"), "phone");
+        const int detected = combo->findData(detectType(i));
+        if (detected >= 0) combo->setCurrentIndex(detected);
+        form->addRow(headers.at(i), combo);
+        typeCombos.append(combo);
+    }
+    scroll->setWidget(formHost);
+    dlgLayout->addWidget(scroll);
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &typeDialog);
+    connect(btns, &QDialogButtonBox::accepted, &typeDialog, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &typeDialog, &QDialog::reject);
+    dlgLayout->addWidget(btns);
+    if (typeDialog.exec() != QDialog::Accepted) {
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
+
+    QStringList chosenTypes;
+    for (QComboBox *c : typeCombos)
+        chosenTypes.append(c->currentData().toString());
+
     //create new collection
     int collectionId = -1;
     QString collectionName = ui->collectionNameLineEdit->text();
@@ -159,66 +251,65 @@ void ImportDialog::importCSVButtonClicked()
     else
         return;
 
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-
-    //create new fields from headers
+    //create new typed fields from headers
     db.transaction();
-    foreach (QString s, headers) {
-        m_metadataEngine->createField(s,
-                                      MetadataEngine::TextType,
-                                      "",
-                                      "",
-                                      "",
-                                      collectionId);
+    for (int i = 0; i < headers.size(); ++i) {
+        const QString t = chosenTypes.at(i);
+        MetadataEngine::FieldType ft = MetadataEngine::TextType;
+        QString disp;
+        if (t == "number") { ft = MetadataEngine::NumericType; }
+        else if (t == "currency") { ft = MetadataEngine::NumericType; disp = "displayMode:currency;currencySymbol:$;precision:2;"; }
+        else if (t == "date") { ft = MetadataEngine::DateType; }
+        else if (t == "checkbox") { ft = MetadataEngine::CheckboxType; }
+        else if (t == "url") { ft = MetadataEngine::URLTextType; }
+        else if (t == "email") { ft = MetadataEngine::EmailTextType; }
+        else if (t == "phone") { ft = MetadataEngine::TextType; disp = "phone:1;"; }
+
+        m_metadataEngine->createField(headers.at(i), ft, disp, "", "", collectionId);
 
         qApp->processEvents();
         if (m_importCancelled) {
-            fileCvs.close();
             reject();
             return;
         }
     }
     QString tableName = m_metadataEngine->getTableName(collectionId);
-    QString columnList;
+    QStringList colNames, placeholders;
     int headersSize = headers.size();
     for (int i = 0; i < headersSize; i++) {
-        columnList.append(QString("\"%1\"").arg(i+1)); //+1 because of _id
-        if ((i+1) < headersSize)
-            columnList.append(",");
+        colNames.append(QString("\"%1\"").arg(i+1));
+        placeholders.append("?");
     }
+    const QString insertSql = QString("INSERT INTO \"%1\" (%2) VALUES (%3)")
+            .arg(tableName, colNames.join(','), placeholders.join(','));
 
-    //import data
-    while (!in.atEnd()) {
-        QStringList fields = parseCSVLine(readCSVLine(&in, embeddedEscape),
-                                          separator,
-                                          embeddedEscape);
-        int fieldsSize = fields.size();
-        if (fieldsSize == headersSize) {
-            QString valueList;
-            for (int i = 0; i < fieldsSize; i++) {
-                QString fieldValue = fields.at(i);
-                fieldValue.replace('"', "\"\""); //replace double-quotes for sql (escape)
-                valueList.append(QString("\"%1\"").arg(fieldValue));
-                if ((i+1) < fieldsSize)
-                    valueList.append(",");
+    //import data with type normalization
+    for (const QStringList &fields : allRows) {
+        query.prepare(insertSql);
+        for (int i = 0; i < headersSize; i++) {
+            QString val = fields.at(i).trimmed();
+            const QString t = chosenTypes.at(i);
+            if (t == "currency" || t == "number") {
+                val.remove('$').remove(QChar(0x20AC)).remove(QChar(0x00A3)).remove(QChar(0x00A5)).remove(',').remove(' ');
+                bool ok = false;
+                double d = val.toDouble(&ok);
+                query.addBindValue(ok ? QVariant(d) : QVariant(fields.at(i)));
+            } else if (t == "checkbox") {
+                const QString low = val.toLower();
+                query.addBindValue((low == "true" || low == "yes" || low == "1") ? 1 : 0);
+            } else {
+                query.addBindValue(fields.at(i));
             }
-            sql = QString("INSERT INTO \"%1\" (%2) VALUES (%3)")
-                    .arg(tableName).arg(columnList).arg(valueList);
-            query.prepare(sql);
-            query.exec();
         }
+        query.exec();
 
         qApp->processEvents();
         if (m_importCancelled) {
-            fileCvs.close();
             reject();
             return;
         }
     }
     db.commit();
-
-    fileCvs.close();
     accept();
 }
 

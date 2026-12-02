@@ -7,8 +7,19 @@
 //-----------------------------------------------------------------------------
 
 #include "mainwindow.h"
+#include "workspaceicons.h"
+#include "../components/collectionpreferences.h"
+#include <QDialogButtonBox>
+#include <QInputDialog>
+#include <QListWidget>
+#include <QLineEdit>
+#include <QPushButton>
 #include "../views/formview/formview.h"
 #include "../views/tableview/tableview.h"
+#include "../views/cardview/cardview.h"
+#include "tablesummarybar.h"
+#include "filterbuilderdialog.h"
+#include "templatedialog.h"
 #include "viewtoolbarwidget.h"
 #include "dockwidget.h"
 #include "../utils/definitionholder.h"
@@ -20,9 +31,6 @@
 #include "../models/standardmodel.h"
 #include "../views/collectionlistview/collectionlistview.h"
 #include "field_widgets/addfielddialog.h"
-#include "syncconfigdialog.h"
-#include "../components/sync_framework/syncengine.h"
-#include "syncprocessdialog.h"
 #include "preferencesdialog.h"
 #include "backupdialog.h"
 #include "printdialog.h"
@@ -36,12 +44,20 @@
 #include "../utils/collectionfieldcleaner.h"
 
 #include <QApplication>
+#include <QtWidgets/QFileDialog>
+#include <QtCore/QDateTime>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QProcess>
 #include <QtWidgets/QToolBar>
 #include <QtWidgets/QDockWidget>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QMenuBar>
 #include <QtWidgets/QStatusBar>
 #include <QtWidgets/QStackedWidget>
+#include <QtWidgets/QSplitter>
+#include <QtWidgets/QListView>
 #include <QtGui/QCloseEvent>
 #include <QVBoxLayout>
 #include <QtCore/QString>
@@ -91,7 +107,6 @@ MainWindow::MainWindow(QWidget *parent)
     restoreSettings();
     init();
     checkAlarmTriggers();
-    initSync();
     checkForUpdatesSlot();
 
     setWindowTitle(tr("%1").arg(DefinitionHolder::NAME));
@@ -106,7 +121,10 @@ MainWindow::~MainWindow()
     detachCollectionModelView();
     delete m_settingsManager;
 
-    m_syncEngine->destroy();
+    m_currentModel = nullptr;
+    m_statusBar = nullptr;
+    m_undoStack = nullptr;
+
     m_metadataEngine->destroy();
     DatabaseManager::destroy();
 }
@@ -143,26 +161,9 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
     //actions before shutting down
     saveSettings();
+    performAutoBackup();
 
-    if (m_settingsManager->isCloudSyncActive() &&
-            SyncSession::IS_ONLINE &&
-            (!SyncSession::IS_READ_ONLY)) {
-
-        //sync if data changed
-        if (SyncSession::LOCAL_DATA_CHANGED)
-            showSyncDialog(true);
-
-        //close sync session
-        connect(m_syncEngine, SIGNAL(syncSessionClosed()),
-                qApp, SLOT(quit()));
-        connect(m_syncEngine, SIGNAL(connectionFailed()),
-                qApp, SLOT(quit()));
-        m_syncEngine->startCloseCloudSession();
-
-        event->ignore();
-    } else {
-        event->accept();
-    }
+    event->accept();
 }
 
 
@@ -209,22 +210,8 @@ void MainWindow::preferenceActionTriggered()
         }
         if (m_tableView) {
             m_tableView->reloadRowSize();
+            m_tableView->viewport()->update();
         }
-    }
-    if (dialog.cloudSyncChanged()) {
-        if (m_settingsManager->isCloudSyncActive()) {
-            if(m_settingsManager->isCloudSyncInitialized()) {
-                m_syncEngine->reconfigureSyncDriver();
-                initSync();
-            } else {
-                m_settingsManager->setCloudSyncActive(false);
-                syncActionTriggered();
-            }
-        } else {
-            removeSyncConnections();
-        }
-        m_dockWidget->updateSyncStatusWidgetVisibility();
-        m_dockWidget->updateSyncStatusWidget();
     }
     if (dialog.softwareResetActivated()) {
         //ask for confirmation
@@ -238,25 +225,6 @@ void MainWindow::preferenceActionTriggered()
         box.setWindowModality(Qt::WindowModal);
         int r = box.exec();
         if (r == QMessageBox::No) return;
-
-        //close sync session if open
-        if (SyncSession::IS_ENABLED) {
-            if (SyncSession::IS_ONLINE && (!SyncSession::IS_READ_ONLY)) {
-                QProgressDialog pd(this);
-                pd.setWindowModality(Qt::WindowModal);
-                pd.setWindowTitle(tr("Closing Session"));
-                pd.setLabelText(tr("Closing sync session... Please wait!"));
-                pd.setRange(0, 0);
-                pd.setValue(-1);
-
-                connect(m_syncEngine, SIGNAL(syncSessionClosed()),
-                        &pd, SLOT(close()));
-                m_syncEngine->startCloseCloudSession();
-
-                //wait until session is closed
-                pd.exec();
-            }
-        }
 
         QProgressDialog *pd = new QProgressDialog(this);
         pd->setWindowModality(Qt::WindowModal);
@@ -314,32 +282,6 @@ void MainWindow::preferenceActionTriggered()
                                     "data to the new location."
                                     "<br />If the selected directory is empty,"
                                     " a new database file will be created."));
-
-        //if sync enabled close session
-        if (SyncSession::IS_ENABLED) {
-            if (SyncSession::IS_ONLINE && (!SyncSession::IS_READ_ONLY)) {
-                QProgressDialog pd(this);
-                pd.setWindowModality(Qt::WindowModal);
-                pd.setWindowTitle(tr("Closing Session"));
-                pd.setLabelText(tr("Closing sync session... Please wait!"));
-                pd.setRange(0, 0);
-                pd.setValue(-1);
-
-                connect(m_syncEngine, SIGNAL(syncSessionClosed()),
-                        &pd, SLOT(close()));
-                m_syncEngine->startCloseCloudSession();
-
-                //wait until session is closed
-                pd.exec();
-
-                //disable sync
-                m_settingsManager->setCloudSyncActive(false);
-
-                //cause conflict
-                m_settingsManager->saveCloudLocalDataChanged(true);
-                m_settingsManager->saveCloudSessionKey("invalid");
-            }
-        }
     }
 }
 
@@ -376,6 +318,123 @@ void MainWindow::tableViewModeTriggered()
         m_tableView->clearSelection();
         m_tableView->setCurrentIndex(m_currentModel->index(row, 1));
     }
+    refreshSummaryBar();
+}
+
+void MainWindow::cardViewModeTriggered()
+{
+    m_viewStackedWidget->setCurrentIndex(2);
+    m_cardViewModeAction->setChecked(true);
+    m_viewToolBar->setViewModeState(ViewToolBarWidget::CardViewMode);
+    m_currentViewMode = CardViewMode;
+}
+
+void MainWindow::openFilterBuilder()
+{
+    const int collectionId = m_metadataEngine->getCurrentCollectionId();
+    if (!collectionId)
+        return;
+    FilterBuilderDialog dialog(collectionId, m_viewToolBar->searchText(), this);
+    if (dialog.exec() == QDialog::Accepted) {
+        m_viewToolBar->setSearchText(dialog.filterQuery());
+        searchSlot(dialog.filterQuery());
+    }
+}
+
+void MainWindow::newCollectionFromTemplate()
+{
+    TemplateDialog dialog(this);
+    if (dialog.exec() == QDialog::Accepted && dialog.createdCollectionId() > 0) {
+        refreshWorkspace(dialog.createdCollectionId(), true);
+    }
+}
+
+void MainWindow::refreshSummaryBar()
+{
+    if (!m_summaryBar)
+        return;
+    const int collectionId = m_metadataEngine ? m_metadataEngine->getCurrentCollectionId() : 0;
+    const QString filter = m_viewToolBar
+            ? StandardModel::searchFilter(collectionId, m_viewToolBar->searchText())
+            : QString();
+    m_summaryBar->refresh(collectionId, filter);
+}
+
+void MainWindow::openWorkspaceFolder()
+{
+    const QString currentDir = QFileInfo(DatabaseManager::getInstance().getDatabasePath()).dir().path();
+    const QString picked = QFileDialog::getExistingDirectory(
+                this, tr("Open or Create Rowseed Workspace Folder"), currentDir,
+                QFileDialog::ShowDirsOnly | QFileDialog::DontResolveSymlinks);
+    if (!picked.isEmpty())
+        switchWorkspace(picked);
+}
+
+void MainWindow::switchWorkspace(const QString &dirPath)
+{
+    const QString clean = QDir::cleanPath(dirPath);
+    const QString currentDir = QDir::cleanPath(QFileInfo(DatabaseManager::getInstance().getDatabasePath()).dir().path());
+    if (clean.isEmpty() || clean == currentDir)
+        return;
+
+    QStringList recents = m_settingsManager->restoreProperty("recentWorkspaces", "general").toStringList();
+    recents.removeAll(currentDir);
+    recents.prepend(currentDir);
+    recents.removeAll(clean);
+    recents.prepend(clean);
+    while (recents.size() > 8)
+        recents.removeLast();
+    m_settingsManager->saveProperty("recentWorkspaces", "general", recents);
+    m_settingsManager->saveCustomDatabaseDir(clean);
+
+    saveSettings();
+    performAutoBackup();
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
+    qApp->quit();
+}
+
+void MainWindow::populateWorkspaceMenu()
+{
+    if (!m_workspaceMenu)
+        return;
+    m_workspaceMenu->clear();
+    m_workspaceMenu->addAction(tr("Open Workspace Folder..."), this, &MainWindow::openWorkspaceFolder);
+    m_workspaceMenu->addSeparator();
+
+    const QString currentDir = QDir::cleanPath(QFileInfo(DatabaseManager::getInstance().getDatabasePath()).dir().path());
+    QStringList recents = m_settingsManager->restoreProperty("recentWorkspaces", "general").toStringList();
+    if (!recents.contains(currentDir))
+        recents.prepend(currentDir);
+
+    for (const QString &dir : recents) {
+        QString label = QFileInfo(dir).fileName();
+        if (label.isEmpty()) label = dir;
+        QAction *act = m_workspaceMenu->addAction(label + "  (" + dir + ")");
+        act->setCheckable(true);
+        act->setChecked(QDir::cleanPath(dir) == currentDir);
+        connect(act, &QAction::triggered, this, [this, dir] { switchWorkspace(dir); });
+    }
+}
+
+void MainWindow::performAutoBackup()
+{
+    const QVariant pref = m_settingsManager->restoreProperty("autoBackupOnQuit", "backup");
+    if (pref.isValid() && !pref.toBool())
+        return;
+    const QString dbPath = DatabaseManager::getInstance().getDatabasePath();
+    if (!QFileInfo::exists(dbPath))
+        return;
+    const QString backupDir = QFileInfo(dbPath).dir().path() + "/backups";
+    QDir().mkpath(backupDir);
+    const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
+    const QString dest = backupDir + "/rowseed-" + stamp + ".db";
+    QFile::copy(dbPath, dest);
+
+    // keep only the 5 most recent automatic backups
+    QDir dir(backupDir);
+    const QFileInfoList backups = dir.entryInfoList({"rowseed-*.db"}, QDir::Files, QDir::Name | QDir::Reversed);
+    for (int i = 5; i < backups.size(); ++i)
+        QFile::remove(backups.at(i).absoluteFilePath());
 }
 
 void MainWindow::fullscreenActionTriggered()
@@ -430,6 +489,18 @@ void MainWindow::currentCollectionIdChanged(int collectionId)
     }
 }
 
+void MainWindow::refreshWorkspace(int collection, bool collectionListChanged)
+{
+    if (collectionListChanged) {
+        detachCollectionModelView();
+        attachCollectionModelView();
+    }
+    if (collection == m_metadataEngine->getCurrentCollectionId()) {
+        m_undoStack->clear();
+        currentCollectionChanged();
+    }
+}
+
 void MainWindow::currentCollectionChanged()
 {
     int currentRow = m_formView->getCurrentRow();
@@ -448,19 +519,21 @@ void MainWindow::currentCollectionChanged()
     reattachModelToViews(m_metadataEngine->getCurrentCollectionId());
 
     //restore search filter, in order to restore correct record and index
-    if (sModel && (!currentFilter.isEmpty())) {
+    sModel = qobject_cast<StandardModel*>(m_currentModel);
+    if (!sModel)
+        return;
+    if (!currentFilter.isEmpty())
         sModel->setFilter(currentFilter);
-    }
 
     //restore current row
-    QModelIndex index = m_formView->model()->index(currentRow, 1);
+    QModelIndex index = sModel->index(currentRow, 1);
     if (index.isValid())
         m_tableView->setCurrentIndex(index);
 }
 
 void MainWindow::newRecordActionTriggered()
 {
-    if (!m_currentModel || SyncSession::IS_READ_ONLY) return;
+    if (!m_currentModel) return;
 
     if (m_metadataEngine->getFieldCount() <= 1) { //1 cause of _id
         QMessageBox box(QMessageBox::Critical, tr("No Fields"),
@@ -494,9 +567,6 @@ void MainWindow::newRecordActionTriggered()
         sModel->addRecord(); //add e new empty record
         int realRowCount = sModel->realRowCount();
 
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
-
         //create undo action
         QUndoCommand *cmd = new NewRecordCommand;
         m_undoStack->push(cmd);
@@ -518,7 +588,7 @@ void MainWindow::newRecordActionTriggered()
 
 void MainWindow::duplicateRecordActionTriggered()
 {
-    if (!m_currentModel || SyncSession::IS_READ_ONLY) return;
+    if (!m_currentModel) return;
     if (!m_currentModel->rowCount()) {
         QMessageBox box(QMessageBox::Critical, tr("Duplication Failed"),
                         tr("Failed to duplicate record!<br>"
@@ -585,10 +655,7 @@ void MainWindow::duplicateRecordActionTriggered()
         }
 
         //create main undo action
-        QUndoCommand *mainUndoCommand = new QUndoCommand(tr("record duplication"));
-
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
+        QUndoCommand *mainUndoCommand = canUndo ? new QUndoCommand(tr("record duplication")) : nullptr;
 
         //init progress dialog
         QProgressDialog progressDialog(tr("Duplicating record 0 of %1")
@@ -651,7 +718,7 @@ void MainWindow::duplicateRecordActionTriggered()
 
 void MainWindow::deleteRecordActionTriggered()
 {
-    if (!m_currentModel || SyncSession::IS_READ_ONLY) return;
+    if (!m_currentModel) return;
     if (!m_currentModel->rowCount()) {
         QMessageBox box(QMessageBox::Critical, tr("Deletion Failed"),
                         tr("Failed to delete record!<br>"
@@ -733,7 +800,7 @@ void MainWindow::deleteRecordActionTriggered()
         }
 
         //create main undo action
-        QUndoCommand *mainUndoCommand = new QUndoCommand(tr("record deletion"));
+        QUndoCommand *mainUndoCommand = canUndo ? new QUndoCommand(tr("record deletion")) : nullptr;
 
         //init progress dialog
         QProgressDialog progressDialog(tr("Deleting record 0 of %1")
@@ -773,8 +840,6 @@ void MainWindow::deleteRecordActionTriggered()
             if (canUndo) {
                 //create child undo command
                 new DeleteRecordCommand(r, mainUndoCommand);
-            } else {
-                m_undoStack->clear();
             }
 
             //remove
@@ -786,6 +851,8 @@ void MainWindow::deleteRecordActionTriggered()
         if (canUndo) {
             //setup main undo command
             m_undoStack->push(mainUndoCommand);
+        } else {
+            m_undoStack->clear();
         }
 
         //update views (hard way)
@@ -804,9 +871,6 @@ void MainWindow::deleteRecordActionTriggered()
                     QItemSelectionModel::SelectCurrent);
     }
 
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-
     //set focus back (workaround)
     this->activateWindow();
 }
@@ -814,36 +878,6 @@ void MainWindow::deleteRecordActionTriggered()
 void MainWindow::newCollectionActionTriggered()
 {
     m_dockWidget->createNewCollection();
-}
-
-void MainWindow::syncReadOnlyActionTriggered()
-{
-    if (!SyncSession::IS_ONLINE) {
-        m_statusBar->showMessage(tr("Cloud not connected."));
-        return;
-    }
-
-    if (SyncSession::IS_READ_ONLY) {
-        SyncSession::IS_READ_ONLY = false;
-        SyncSession::IS_ONLINE = false;
-
-        //restore modified state
-        SyncSession::LOCAL_DATA_CHANGED =
-                m_settingsManager->restoreCloudLocalDataChanged();
-
-        //show force access dialog
-        m_syncEngine->startSyncCheck();
-    } else {
-        //save modified state
-        m_settingsManager->saveCloudLocalDataChanged(SyncSession::LOCAL_DATA_CHANGED);
-
-        //close session
-        SyncSession::IS_READ_ONLY = true;
-        m_syncEngine->startCloseCloudSession();
-    }
-
-    //clear undo stack
-    m_undoStack->clear();
 }
 
 void MainWindow::duplicateCollectionActionTriggered()
@@ -858,8 +892,6 @@ void MainWindow::deleteCollectionActionTriggered()
 
 void MainWindow::deleteAllRecordsActionTriggered()
 {
-    if (SyncSession::IS_READ_ONLY) return;
-
     //ask for confirmation
     QMessageBox box(QMessageBox::Question, tr("Delete All Records"),
                     tr("Are you sure you want to delete all records from the "
@@ -878,9 +910,6 @@ void MainWindow::deleteAllRecordsActionTriggered()
     //update views (hard way)
     reattachModelToViews(m_metadataEngine->getCurrentCollectionId());
 
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-
     statusBar()->showMessage(tr("All records successfully deleted"));
 
     //set focus back (workaround)
@@ -892,8 +921,6 @@ void MainWindow::deleteAllRecordsActionTriggered()
 
 void MainWindow::optimizeDbSizeActionTriggered()
 {
-    if (SyncSession::IS_READ_ONLY) return;
-
     double bytesBefore = DatabaseManager::getInstance().getDatabaseFileSize();
 
     FileManager fm(this);
@@ -908,7 +935,6 @@ void MainWindow::optimizeDbSizeActionTriggered()
     //get unneeded local files (local files that are not in database)
     //this includes orphan files because they just got removed from database
     QStringList files = fm.unneededLocalFileList();
-
 
     QString filesDir = fm.getFilesDirectory();
     int steps = 1 + files.size();
@@ -963,17 +989,13 @@ void MainWindow::optimizeDbSizeActionTriggered()
     box.setWindowModality(Qt::WindowModal);
     box.exec();
 
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-
     //clear undo stack (deleted files/images are not undoable)
     m_undoStack->clear();
 }
 
 void MainWindow::newFieldActionTriggered()
 {
-    if ((!m_metadataEngine->getCurrentCollectionId()) ||
-            SyncSession::IS_READ_ONLY) return;
+    if (!m_metadataEngine->getCurrentCollectionId()) return;
 
     if (!m_addFieldDialog) {
         m_addFieldDialog = new AddFieldDialog(this);
@@ -986,8 +1008,7 @@ void MainWindow::newFieldActionTriggered()
 
 void MainWindow::duplicateFieldActionTriggered()
 {
-    if ((!m_metadataEngine->getCurrentCollectionId()) ||
-            SyncSession::IS_READ_ONLY) return;
+    if (!m_metadataEngine->getCurrentCollectionId()) return;
 
     int fieldId;
     if (m_currentViewMode == FormViewMode) {
@@ -1022,8 +1043,7 @@ void MainWindow::duplicateFieldActionTriggered()
 
 void MainWindow::deleteFieldActionTriggered()
 {
-    if ((!m_metadataEngine->getCurrentCollectionId()) ||
-            SyncSession::IS_READ_ONLY) return;
+    if (!m_metadataEngine->getCurrentCollectionId()) return;
 
     int fieldId;
     if (m_currentViewMode == FormViewMode) {
@@ -1073,17 +1093,12 @@ void MainWindow::deleteFieldActionTriggered()
     //remove field
     m_metadataEngine->deleteField(fieldId);
 
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-
     //clear undo stack since this action is not undoable
     m_undoStack->clear();
 }
 
 void MainWindow::modifyFieldActionTriggered()
 {
-    if (SyncSession::IS_READ_ONLY) return;
-
     int fieldId;
     if (m_currentViewMode == FormViewMode) {
         fieldId = m_formView->getSelectedField();
@@ -1109,62 +1124,138 @@ void MainWindow::modifyFieldActionTriggered()
     m_addFieldDialog->show();
 }
 
+void MainWindow::chooseFormIcon()
+{
+    const int collection = m_metadataEngine->getCurrentCollectionId();
+    if (!collection)
+        return;
+    const auto current = CollectionPreferences::load(collection, "form", "icon");
+    bool accepted;
+    const auto icon = WorkspaceIcons::choose(this, current, accepted);
+    if (accepted) {
+        if (!CollectionPreferences::save(collection, "form", "icon", icon))
+            QMessageBox::warning(this, tr("Form icon"), tr("Could not save the icon."));
+        m_dockWidget->getCollectionListView()->viewport()->update();
+    }
+}
+
+void MainWindow::manageSavedSearches()
+{
+    const int collection = m_metadataEngine->getCurrentCollectionId();
+    if (!collection)
+        return;
+    const QString category = "search";
+    const auto current = m_viewToolBar->searchText();
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Saved searches"));
+    dialog.resize(440, 320);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *searches = new QListWidget(&dialog);
+    layout->addWidget(searches, 1);
+
+    auto *tools = new QHBoxLayout;
+    auto *save = new QPushButton(tr("Save current"), &dialog);
+    auto *rename = new QPushButton(tr("Rename"), &dialog);
+    auto *icon = new QPushButton(tr("Choose icon"), &dialog);
+    auto *remove = new QPushButton(tr("Delete"), &dialog);
+    for (auto *button : {save, rename, icon, remove})
+        tools->addWidget(button);
+    layout->addLayout(tools);
+    save->setEnabled(!current.trimmed().isEmpty());
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel, &dialog);
+    auto *apply = buttons->button(QDialogButtonBox::Open);
+    apply->setText(tr("Apply"));
+    layout->addWidget(buttons);
+
+    const auto selected = [&] {
+        return searches->currentItem() ? searches->currentItem()->text() : QString();
+    };
+    const auto reload = [&](const QString &selection) {
+        searches->clear();
+        for (const auto &name : CollectionPreferences::names(collection, category)) {
+            const auto saved = CollectionPreferences::load(collection, category, name);
+            auto *item = new QListWidgetItem(WorkspaceIcons::icon(saved.value("icon").toObject()), name, searches);
+            item->setToolTip(saved.value("query").toString());
+            if (name == selection)
+                searches->setCurrentItem(item);
+        }
+        if (!searches->currentItem() && searches->count())
+            searches->setCurrentRow(0);
+    };
+    const auto updateButtons = [&] {
+        for (auto *button : {rename, icon, remove, apply})
+            button->setEnabled(!selected().isEmpty());
+    };
+    const auto saveNamed = [&](const QString &name, const QJsonObject &details) {
+        if (CollectionPreferences::save(collection, category, name, details))
+            return true;
+        QMessageBox::warning(&dialog, tr("Saved searches"), tr("Could not save the search."));
+        return false;
+    };
+    connect(searches, &QListWidget::itemSelectionChanged, &dialog, updateButtons);
+    connect(searches, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(save, &QPushButton::clicked, &dialog, [&] {
+        const auto name = QInputDialog::getText(&dialog, tr("Save search"), tr("Name")).trimmed();
+        if (name.isEmpty())
+            return;
+        if (CollectionPreferences::names(collection, category).contains(name)) {
+            QMessageBox::information(&dialog, tr("Save search"), tr("Choose a different name."));
+            return;
+        }
+        if (saveNamed(name, {{"query", current}}))
+            reload(name);
+    });
+    connect(rename, &QPushButton::clicked, &dialog, [&] {
+        const auto old = selected();
+        const auto name = QInputDialog::getText(&dialog, tr("Rename search"), tr("Name"),
+                                                QLineEdit::Normal, old).trimmed();
+        if (name.isEmpty() || name == old)
+            return;
+        if (CollectionPreferences::names(collection, category).contains(name)) {
+            QMessageBox::information(&dialog, tr("Rename search"), tr("Choose a different name."));
+            return;
+        }
+        if (saveNamed(name, CollectionPreferences::load(collection, category, old))) {
+            CollectionPreferences::remove(collection, category, old);
+            reload(name);
+        }
+    });
+    connect(icon, &QPushButton::clicked, &dialog, [&] {
+        const auto name = selected();
+        auto details = CollectionPreferences::load(collection, category, name);
+        bool accepted;
+        const auto choice = WorkspaceIcons::choose(&dialog, details.value("icon").toObject(), accepted);
+        if (accepted) {
+            details.insert("icon", choice);
+            if (saveNamed(name, details))
+                reload(name);
+        }
+    });
+    connect(remove, &QPushButton::clicked, &dialog, [&] {
+        CollectionPreferences::remove(collection, category, selected());
+        reload({});
+    });
+    reload({});
+    updateButtons();
+    if (dialog.exec() == QDialog::Accepted && !selected().isEmpty()) {
+        const auto saved = CollectionPreferences::load(collection, category, selected());
+        m_viewToolBar->setSearchText(saved.value("query").toString());
+    }
+}
+
 void MainWindow::searchSlot(const QString &s)
 {
     if (!m_metadataEngine->getCurrentCollectionId()) return;
 
-    QString key(s);
-
-    //set to table view mode
     tableViewModeTriggered();
-
-    //if searching for double (numeric) values
-    //replace ',' with '.', since in db
-    //decimal point is always '.'
-    //and not ',' as in some languages
-    QLocale locale;
-    if (locale.decimalPoint() == ',')
-        key.replace(',', '.');
-
-    //remove the "'" char because model gets messed up
-    //even if removed from search, model is not able
-    //to populate again (SQL injection risk?)
-    key.remove(QRegExp("'"));
-
-    //adapt if new collection types are added,
-    //for now assuming only standard collection
-    StandardModel *sModel = qobject_cast<StandardModel*>(m_currentModel);
-    if (sModel) {
-        int count = m_metadataEngine->getFieldCount();
-
-        //generate filter (where clause)
-        QString filter;
-        if (count > 0) {
-            filter.append(QString("\"1\" LIKE '%%2%'").arg(key));
-        }
-        for (int i = 2; i < count; i++) { //start with 2 cause 0 is _id and 1 done
-            switch(m_metadataEngine->getFieldType(i)) {
-            case MetadataEngine::CheckboxType:
-            case MetadataEngine::ComboboxType:
-            case MetadataEngine::ProgressType:
-            case MetadataEngine::ImageType:
-            case MetadataEngine::FilesType:
-            case MetadataEngine::DateType:
-            case MetadataEngine::CreationDateType:
-            case MetadataEngine::ModDateType:
-                //exclude field type from search results
-                break;
-            default:
-                filter.append(QString(" OR \"%1\" LIKE '%%2%'")
-                              .arg(i).arg(key));
-                break;
-            }
-        }
-        if (!s.isEmpty())
-            sModel->setFilter(filter);
-        else
-            sModel->setFilter(""); //clear filter
-    }
+    auto *records = qobject_cast<StandardModel *>(m_currentModel);
+    if (!records)
+        return;
+    records->setFilter(StandardModel::searchFilter(m_metadataEngine->getCurrentCollectionId(), s));
+    refreshSummaryBar();
 
     //select first result, if no result disable form view
     QModelIndex index = m_currentModel->index(0, 1);
@@ -1207,31 +1298,6 @@ void MainWindow::backupActionTriggered()
 
     //if backup restored, restart
     if (dialog.backupRestored()) {
-        //if sync enabled close session
-        if (SyncSession::IS_ENABLED) {
-            if (SyncSession::IS_ONLINE && (!SyncSession::IS_READ_ONLY)) {
-                QProgressDialog pd(this);
-                pd.setWindowModality(Qt::WindowModal);
-                pd.setWindowTitle(tr("Closing Session"));
-                pd.setLabelText(tr("Closing sync session... Please wait!"));
-                pd.setRange(0, 0);
-                pd.setValue(-1);
-
-                connect(m_syncEngine, SIGNAL(syncSessionClosed()),
-                        &pd, SLOT(close()));
-                m_syncEngine->startCloseCloudSession();
-
-                //wait until session is closed
-                pd.exec();
-
-                //disable sync
-                m_settingsManager->setCloudSyncActive(false);
-
-                //cause conflict
-                m_settingsManager->saveCloudLocalDataChanged(true);
-                m_settingsManager->saveCloudSessionKey("invalid");
-            }
-        }
         QMessageBox box(QMessageBox::Information, tr("Software Restart"),
                         tr("Software restart required! "
                            "Please restart %1 manually.").arg(DefinitionHolder::NAME),
@@ -1295,10 +1361,10 @@ void MainWindow::printActionTriggered()
         }
     }
 
-    //print dialog
-    PrintDialog d(m_metadataEngine->getCurrentCollectionId(),
-                  recordIdList,
-                  this);
+    QList<int> filtered;
+    for (int row = 0; row < m_currentModel->rowCount(); ++row)
+        filtered.append(m_currentModel->index(row, 0).data().toInt());
+    PrintDialog d(m_metadataEngine->getCurrentCollectionId(), recordIdList, filtered, this);
     d.exec();
 
     //set focus back (workaround)
@@ -1365,17 +1431,7 @@ void MainWindow::exportActionTriggered()
 
 void MainWindow::importActionTriggered()
 {
-    if (SyncSession::IS_READ_ONLY) {
-        QMessageBox box(QMessageBox::Information, tr("Import not available"),
-                        tr("Import is disabled due read-only session!"),
-                        QMessageBox::NoButton,
-                        this);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
-    //export dialog
+    //import dialog
     ImportDialog d(this);
     d.exec();
 
@@ -1458,125 +1514,6 @@ void MainWindow::showRecordfromAlarm(int collectionId,
     }
 
     this->activateWindow();
-}
-
-void MainWindow::syncActionTriggered()
-{
-    bool syncConfigured = m_settingsManager->isCloudSyncActive();
-
-    if (!syncConfigured) {
-        //configure sync
-        SyncConfigDialog dialog(this);
-        dialog.exec();
-
-        //if dialog cancelled
-        if (!dialog.result())
-            return;
-
-        //enable sync status widget
-        m_dockWidget->updateSyncStatusWidgetVisibility();
-    }
-
-    showSyncDialog();
-}
-
-void MainWindow::syncErrorSlot(const QString &message)
-{
-    QMessageBox box(QMessageBox::Critical, tr("Sync Error"),
-                    tr("Cloud sync error: ").append(message),
-                    QMessageBox::NoButton,
-                    this);
-
-    //if no other dialog is open, show modal
-    if (isActiveWindow())
-        box.setWindowModality(Qt::WindowModal);
-
-    box.exec();
-}
-
-void MainWindow::syncClientAlreadyLoggedInSlot()
-{
-    QMessageBox box(QMessageBox::Warning, tr("Sync Session"),
-                    tr("Sync session is already open. "
-                       "This happens when another client is running in online "
-                       "mode. Please continue in read-only mode until the "
-                       "first client exits. It is also possible to force "
-                       " write access by taking ownership of the session. "
-                       "This is useful for cases where "
-                       "the connection was accidentaly interrupted, "
-                       "leaving the session open."
-                       "<br><br><b>Warning:</b> Forcing access could "
-                       "lead to data loss!"),
-                    QMessageBox::Cancel,
-                    this);
-
-    //if no other dialog is open, show modal
-    if (isActiveWindow())
-        box.setWindowModality(Qt::WindowModal);
-
-    box.addButton(tr("force access"), QMessageBox::NoRole);
-    QPushButton *readOnly = box.addButton(tr("read-only access"),
-                                          QMessageBox::YesRole);
-    box.setDefaultButton(readOnly);
-    int r = box.exec();
-    bool syncCheckAgain = false;
-
-    if (r == QMessageBox::Cancel) {
-        //offline mode
-        SyncSession::IS_ONLINE = false;
-        SyncSession::IS_READ_ONLY = false;
-    } else if (r == 0) {
-        //force access
-        SyncSession::IS_ONLINE = true;
-        SyncSession::IS_READ_ONLY = false;
-        syncCheckAgain = true;
-    } else {
-        //read-only is already set
-    }
-
-    SyncSession::CURRENT_STATE = SyncSession::NoOperation;
-    m_dockWidget->updateSyncStatusWidget();
-
-    if (syncCheckAgain)
-        m_syncEngine->startSyncCheck();
-}
-
-void MainWindow::syncSessionKeyChangedSlot()
-{
-    showSyncDialog();
-}
-
-void MainWindow::syncNewRevisionAvailableSlot()
-{
-    showSyncDialog();
-}
-
-void MainWindow::syncRevisionConflictSlot()
-{
-    showSyncDialog();
-}
-
-void MainWindow::syncAuthTokenExpiredSlot()
-{
-    SyncConfigDialog dialog(this);
-    dialog.reauthenticateSyncService();
-
-    //if another dialog is open, show non modal
-    if (!isActiveWindow())
-        dialog.setWindowModality(Qt::NonModal);
-
-    dialog.exec();
-
-    //if dialog cancelled
-    if (!dialog.result())
-        return;
-
-    m_syncEngine->startSyncCheck();
-}
-
-void MainWindow::syncStatusChanged()
-{
-    m_syncReadOnlyAction->setChecked(SyncSession::IS_READ_ONLY);
 }
 
 void MainWindow::checkForUpdatesSlot()
@@ -1662,23 +1599,27 @@ void MainWindow::createActions()
     m_donateAction->setStatusTip(tr("Say thanks by donating any amount"));
 
     m_newCollectionAction = new QAction(tr("New Collection..."), this);
-    m_newCollectionAction->setIcon(QIcon(":/images/icons/newcollection.png"));
+    m_newCollectionAction->setIcon(WorkspaceIcons::material("create_new_folder"));
     m_newCollectionAction->setStatusTip(tr("Create a new collection"));
 
+    m_newTemplateCollectionAction = new QAction(tr("New from Template..."), this);
+    m_newTemplateCollectionAction->setIcon(WorkspaceIcons::material("dashboard_customize"));
+    m_newTemplateCollectionAction->setStatusTip(tr("Create a collection from a built-in template"));
+
     m_duplicateCollectionAction = new QAction(tr("Duplicate Collection"), this);
-    m_duplicateCollectionAction->setIcon(QIcon(":/images/icons/duplicatecollection.png"));
+    m_duplicateCollectionAction->setIcon(WorkspaceIcons::material("folder_copy"));
     m_duplicateCollectionAction->setStatusTip(tr("Duplicate current collection"));
 
     m_deleteCollectionAction = new QAction(tr("Delete Collection"), this);
-    m_deleteCollectionAction->setIcon(QIcon(":/images/icons/deletecollection.png"));
+    m_deleteCollectionAction->setIcon(WorkspaceIcons::material("folder_delete"));
     m_deleteCollectionAction->setStatusTip(tr("Delete current collection"));
 
     m_newRecordAction = new QAction(tr("New Record"), this);
     m_newRecordAction->setShortcut(QKeySequence::New);
-    m_newRecordAction->setIcon(QIcon(":/images/icons/newrecord.png"));
+    m_newRecordAction->setIcon(WorkspaceIcons::material("note_add"));
 
     m_newFieldAction = new QAction(tr("New Field..."), this);
-    m_newFieldAction->setIcon(QIcon(":/images/icons/newfield.png"));
+    m_newFieldAction->setIcon(WorkspaceIcons::material("add_box"));
 
     m_backupAction = new QAction(tr("Backup..."), this);
     m_backupAction->setStatusTip(tr("Backup or restore a database file"));
@@ -1696,6 +1637,8 @@ void MainWindow::createActions()
 
     m_selectAllAction = new QAction(tr("Select all records"), this);
 
+    m_formIconAction = new QAction(tr("Choose form icon…"), this);
+    connect(m_formIconAction, &QAction::triggered, this, &MainWindow::chooseFormIcon);
     m_findAction = new QAction(tr("Find"), this);
     m_findAction->setShortcut(QKeySequence::Find);
 
@@ -1710,12 +1653,24 @@ void MainWindow::createActions()
     m_tableViewModeAction->setStatusTip(tr("Change current view mode to a table-like view"));
     m_tableViewModeAction->setCheckable(true);
 
+    m_cardViewModeAction = new QAction(tr("Card View"), this);
+    m_cardViewModeAction->setShortcut(QString("CTRL+K"));
+    m_cardViewModeAction->setStatusTip(tr("Change current view mode to a visual card grid"));
+    m_cardViewModeAction->setCheckable(true);
+
+    m_toggleRecordListAction = new QAction(tr("Show Record List"), this);
+    m_toggleRecordListAction->setIcon(WorkspaceIcons::material("view_sidebar"));
+    m_toggleRecordListAction->setCheckable(true);
+    m_toggleRecordListAction->setChecked(true);
+    m_toggleRecordListAction->setStatusTip(tr("Show or hide the record list beside Form View"));
+
     m_viewModeActionSeparator = new QAction(tr("View Mode"), this);
     m_viewModeActionSeparator->setSeparator(true);
 
     m_viewModeActionGroup = new QActionGroup(this);
     m_viewModeActionGroup->addAction(m_formViewModeAction);
     m_viewModeActionGroup->addAction(m_tableViewModeAction);
+    m_viewModeActionGroup->addAction(m_cardViewModeAction);
 
 #ifdef Q_OS_OSX
     m_minimizeAction = new QAction(tr("Minimize"), this);
@@ -1742,17 +1697,6 @@ void MainWindow::createActions()
     m_optimizeDbSizeAction->setStatusTip(tr("Optimize size of database file "
                                             "by freeing unused resources"));
 
-    m_syncAction = new QAction(tr("Cloud synchronization..."), this);
-    m_syncAction->setStatusTip(tr("Synchronize your database with a cloud service"));
-    m_syncAction->setShortcut(QString("CTRL+S"));
-    m_syncAction->setIcon(QIcon(":/images/icons/sync.png"));
-
-    m_syncReadOnlyAction = new QAction(tr("Read-only mode"), this);
-    m_syncReadOnlyAction->setStatusTip(tr("Toggle read-only mode. If enabled, "
-                                          "other clients can access and write to the database."));
-    m_syncReadOnlyAction->setShortcut(QString("CTRL+R"));
-    m_syncReadOnlyAction->setCheckable(true);
-
     m_checkUpdatesAction = new QAction(tr("Check for updates"), this);
     m_checkUpdatesAction->setStatusTip(tr("Check for %1 updates")
                                      .arg(DefinitionHolder::NAME));
@@ -1760,8 +1704,8 @@ void MainWindow::createActions()
 
     m_showAlarmDialogAction = new QAction(tr("Date reminder list..."), this);
 
-    m_printAction = new QAction(tr("Print..."), this);
-    m_printAction->setStatusTip(tr("Print records or export them as PDF"));
+    m_printAction = new QAction(tr("Report..."), this);
+    m_printAction->setStatusTip(tr("Design, preview, print, and export reports"));
     m_printAction->setShortcut(QKeySequence::Print);
 
     m_importAction = new QAction(tr("Import..."), this);
@@ -1773,7 +1717,7 @@ void MainWindow::createActions()
     m_lockFormViewAction = new QAction(tr("Lock form view"), this);
     m_lockFormViewAction->setCheckable(true);
     m_lockFormViewAction->setShortcut(QString("CTRL+L"));
-    m_lockFormViewAction->setIcon(QIcon(":/images/icons/locked.png"));
+    m_lockFormViewAction->setIcon(WorkspaceIcons::material("lock_outline"));
     m_lockFormViewAction->setStatusTip(tr("Lock the form view design to prevent "
                                           "unwanted field movements"));
 
@@ -1790,29 +1734,16 @@ void MainWindow::createToolBar()
     //set object name to allow saveState()
     m_toolBar->setObjectName("mainToolBar");
 
-    m_toolBar->setIconSize(QSize(32, 32));
+    m_toolBar->setIconSize(QSize(20, 20));
     m_toolBar->setMovable(false);
 
     m_toolBar->addAction(m_newCollectionAction);
+    m_toolBar->addAction(m_newTemplateCollectionAction);
     m_toolBar->addAction(m_duplicateCollectionAction);
     m_toolBar->addAction(m_deleteCollectionAction);
     m_toolBar->addSeparator();
+    m_toolBar->addAction(m_toggleRecordListAction);
     m_toolBar->addAction(m_lockFormViewAction);
-    m_toolBar->addSeparator();
-    m_toolBar->addAction(m_syncAction);
-
-//#ifndef Q_OS_OSX
-//    m_toolBar->setStyleSheet(
-//                "QToolBar { background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgb(246, 248, 249), stop:0.5 rgb(229, 235, 238),stop:0.51 rgb(215, 222, 227),stop:1 rgb(245, 247,249)); }"
-//                "QToolButton {"
-//                "border: none;"
-//                "background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgb(246, 248, 249), stop:0.5 rgb(229, 235, 238),stop:0.51 rgb(215, 222, 227),stop:1 rgb(245, 247,249));"
-//                "}"
-//                "QToolButton:pressed {"
-//                "border-radius: 6px;"
-//                "background-color: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #d2d4d5, stop:0.5 #a8a9a9,stop:0.51 #98999a,stop:1 #d2d4d5);"
-//                "}");
-//#endif //Q_OS_OSX
 
     this->addToolBar(m_toolBar);
 }
@@ -1820,28 +1751,13 @@ void MainWindow::createToolBar()
 void MainWindow::createDockWidget()
 {
     m_dockWidget = new DockWidget(this);
-    m_dockContainerWidget = new QDockWidget(tr("COLLECTIONS"), this);
+    m_dockContainerWidget = new QDockWidget(tr("Collections"), this);
 
     //set object name to allow saveState()
     m_dockContainerWidget->setObjectName("collectionDock");
 
     m_dockContainerWidget->setFeatures(QDockWidget::NoDockWidgetFeatures);
     m_dockContainerWidget->setWidget(m_dockWidget);
-
-    m_dockContainerWidget->setStyleSheet("QDockWidget::title {"
-                                         "padding-top: 0px;"
-                                         "padding-bottom: 0px;"
-                                         "margin-top: 0px;"
-                                         "margin-bottom: 0px;"
-                                         "text-align: left;"
-                                         "padding-left: 8px;"
-                                         "background-color: transparent;"
-                                         "}"
-                                         "QDockWidget {"
-                                         "font-size: 11px;"
-                                         "font-weight: bold;"
-                                         "color: #6F7E8B;"
-                                         "}");
 
     addDockWidget(Qt::LeftDockWidgetArea, m_dockContainerWidget);
 }
@@ -1850,11 +1766,14 @@ void MainWindow::createMenu()
 {
     m_newMenu = new QMenu(tr("New"), this);
     m_newMenu->addAction(m_newCollectionAction);
+    m_newMenu->addAction(m_newTemplateCollectionAction);
     m_newMenu->addAction(m_newRecordAction);
     m_newMenu->addAction(m_newFieldAction);
 
     m_fileMenu = menuBar()->addMenu(tr("&File"));
     m_fileMenu->addMenu(m_newMenu);
+    m_workspaceMenu = m_fileMenu->addMenu(tr("Switch Workspace"));
+    connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::populateWorkspaceMenu);
     m_fileMenu->addSeparator();
     m_fileMenu->addAction(m_backupAction);
     m_fileMenu->addSeparator();
@@ -1875,6 +1794,7 @@ void MainWindow::createMenu()
     m_editMenu->addAction(m_safeEditModeAction);
     m_editMenu->addSeparator();
     m_editMenu->addAction(m_findAction);
+    m_editMenu->addAction(m_formIconAction);
 
     m_viewMenu = menuBar()->addMenu(tr("&View"));
     m_viewMenu->addAction(m_fullscreenAction);
@@ -1882,11 +1802,11 @@ void MainWindow::createMenu()
     m_viewMenu->addAction(m_viewModeActionSeparator);
     m_viewMenu->addAction(m_formViewModeAction);
     m_viewMenu->addAction(m_tableViewModeAction);
+    m_viewMenu->addAction(m_cardViewModeAction);
+    m_viewMenu->addSeparator();
+    m_viewMenu->addAction(m_toggleRecordListAction);
     m_viewMenu->addSeparator();
     m_viewMenu->addAction(m_showAlarmDialogAction);
-
-    m_cloudMenu = new QMenu(tr("Cloud"), this);
-    m_cloudMenu->addAction(m_syncReadOnlyAction);
 
     m_recordsMenu = new QMenu(tr("Records"), this);
     m_recordsMenu->addAction(m_deleteAllRecordsAction);
@@ -1895,9 +1815,6 @@ void MainWindow::createMenu()
     m_databaseMenu->addAction(m_optimizeDbSizeAction);
 
     m_toolsMenu = menuBar()->addMenu(tr("&Tools"));
-    m_toolsMenu->addAction(m_syncAction);
-    m_toolsMenu->addSeparator();
-    m_toolsMenu->addMenu(m_cloudMenu);
     m_toolsMenu->addMenu(m_recordsMenu);
     m_toolsMenu->addMenu(m_databaseMenu);
     m_toolsMenu->addSeparator();
@@ -1930,7 +1847,6 @@ void MainWindow::createComponents()
 {
     m_settingsManager = new SettingsManager;
     m_metadataEngine = &MetadataEngine::getInstance();
-    m_syncEngine = &SyncEngine::getInstance();
     m_undoStack = new QUndoStack(this);
 }
 
@@ -1939,13 +1855,37 @@ void MainWindow::createCentralWidget()
     //create widgets
     m_viewToolBar = new ViewToolBarWidget(this);
     m_formView = new FormView(this);
+    m_recordListView = new QListView(this);
+    m_recordListView->setObjectName("recordListSidebar");
+    m_recordListView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_recordListView->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_recordListView->setMinimumWidth(160);
+    m_recordListView->setMaximumWidth(280);
+    m_formSplitter = new QSplitter(Qt::Horizontal, this);
+    m_formSplitter->setChildrenCollapsible(false);
+    m_formSplitter->addWidget(m_recordListView);
+    m_formSplitter->addWidget(m_formView);
+    m_formSplitter->setStretchFactor(0, 0);
+    m_formSplitter->setStretchFactor(1, 1);
+    m_formSplitter->setSizes({200, 800});
+
     m_tableView = new TableView(this);
+    m_summaryBar = new TableSummaryBar(this);
+    m_cardView = new CardView(this);
     m_centralStackedWidget = new QStackedWidget(this);
     m_viewStackedWidget = new QStackedWidget(this);
 
+    auto *tableContainer = new QWidget(this);
+    auto *tableLayout = new QVBoxLayout(tableContainer);
+    tableLayout->setContentsMargins(0, 0, 0, 0);
+    tableLayout->setSpacing(0);
+    tableLayout->addWidget(m_tableView, 1);
+    tableLayout->addWidget(m_summaryBar);
+
     //setup ViewStackedWidget
-    m_viewStackedWidget->addWidget(m_formView);
-    m_viewStackedWidget->addWidget(m_tableView);
+    m_viewStackedWidget->addWidget(m_formSplitter);
+    m_viewStackedWidget->addWidget(tableContainer);
+    m_viewStackedWidget->addWidget(m_cardView);
 
     //build ViewWidget
     QWidget *viewWidget = new QWidget(this);
@@ -1984,12 +1924,33 @@ void MainWindow::createConnections()
             this, SLOT(formViewModeTriggered()));
     connect(m_tableViewModeAction, SIGNAL(triggered()),
             this, SLOT(tableViewModeTriggered()));
+    connect(m_cardViewModeAction, &QAction::triggered,
+            this, &MainWindow::cardViewModeTriggered);
+    connect(m_toggleRecordListAction, &QAction::toggled,
+            m_recordListView, &QWidget::setVisible);
+    connect(m_recordListView, &QListView::clicked, this, [this](const QModelIndex &idx) {
+        if (m_currentModel && idx.isValid()) {
+            m_formView->selectionModel()->setCurrentIndex(
+                        m_currentModel->index(idx.row(), 1), QItemSelectionModel::ClearAndSelect);
+        }
+    });
+    connect(m_newTemplateCollectionAction, &QAction::triggered,
+            this, &MainWindow::newCollectionFromTemplate);
+    connect(m_viewToolBar, &ViewToolBarWidget::cardViewModeSignal,
+            this, &MainWindow::cardViewModeTriggered);
+    connect(m_viewToolBar, &ViewToolBarWidget::filterBuilderRequested,
+            this, &MainWindow::openFilterBuilder);
+    connect(m_cardView, &CardView::recordActivated, this, [this](int row) {
+        if (m_currentModel && row >= 0 && row < m_currentModel->rowCount()) {
+            m_formView->selectionModel()->setCurrentIndex(
+                        m_currentModel->index(row, 1), QItemSelectionModel::ClearAndSelect);
+            formViewModeTriggered();
+        }
+    });
     connect(m_fullscreenAction, SIGNAL(triggered()),
             this, SLOT(fullscreenActionTriggered()));
     connect(m_toggleDockAction, SIGNAL(triggered()),
             this, SLOT(toggleDockActionTriggered()));
-    connect(m_syncAction, SIGNAL(triggered()),
-            this, SLOT(syncActionTriggered()));
     connect(m_selectAllAction, SIGNAL(triggered()),
             this, SLOT(selectAllActionTriggered()));
     connect(m_backupAction, SIGNAL(triggered()),
@@ -2070,8 +2031,6 @@ void MainWindow::createConnections()
             this, SLOT(deleteCollectionActionTriggered()));
 
     //tools action
-    connect(m_syncReadOnlyAction, SIGNAL(triggered()),
-            this, SLOT(syncReadOnlyActionTriggered()));
     connect(m_deleteAllRecordsAction, SIGNAL(triggered()),
             this, SLOT(deleteAllRecordsActionTriggered()));
     connect(m_optimizeDbSizeAction, SIGNAL(triggered()),
@@ -2096,6 +2055,8 @@ void MainWindow::createConnections()
             m_formView, SLOT(navigatePreviousRecord()));
     connect(m_viewToolBar, SIGNAL(searchSignal(QString)),
             this, SLOT(searchSlot(QString)));
+    connect(m_viewToolBar, &ViewToolBarWidget::savedSearchesRequested,
+            this, &MainWindow::manageSavedSearches);
 
     //collection changing
     connect(m_metadataEngine, SIGNAL(currentCollectionIdChanged(int)),
@@ -2137,19 +2098,8 @@ void MainWindow::restoreSettings()
     }
 #endif //Q_OS_OSX
 
-#ifdef Q_OS_LINUX
-    if (m_settingsManager->restoreProperty("linuxDarkAmbianceToolbar", "mainWindow")
-            .toBool()) {
-        m_toolBar->setStyleSheet("QToolBar {background-color: qlineargradient(spread:pad,"
-                                 " x1:0.5, y1:0.01, x2:0.5, y2:0.99, stop:0 rgba(65, 64, "
-                                 "59, 255), stop:0.01 rgba(56, 55, 52, 255), stop:0.99 "
-                                 "rgba(84, 82, 74, 255), stop:1 rgba(66, 65, 60, 255));} "
-                                 "QToolBar:!active {background-color: rgb(60, 59, 55);}");
-    }
-#endif //Q_OS_LINUX
-
     //update dock widget status (hidden/visisble) and toggleDockAction
-    //dock status is saved as part of geometry so only menu sync is needed
+    //dock status is saved as part of geometry, so update only the menu
     if (m_dockContainerWidget->isHidden()){
         m_toggleDockAction->setChecked(true);
     }
@@ -2165,10 +2115,6 @@ void MainWindow::restoreSettings()
         m_lockFormViewAction->setChecked(fwLock);
         m_formView->setLockFormLayout(fwLock);
     }
-
-    //sync
-    SyncSession::LOCAL_DATA_CHANGED = m_syncEngine->localDataChanged();
-    SyncSession::IS_ENABLED = m_settingsManager->isCloudSyncActive();
 }
 
 void MainWindow::saveSettings()
@@ -2189,14 +2135,6 @@ void MainWindow::saveSettings()
         m_settingsManager->saveProperty("lockFormView", "mainWindow",
                                         m_lockFormViewAction->isChecked());
     }
-
-    //sync
-    if (SyncSession::IS_ENABLED) {
-        bool changed = SyncSession::LOCAL_DATA_CHANGED;
-        if (!SyncSession::IS_READ_ONLY) {
-            m_syncEngine->setLocalDataChanged(changed);
-        }
-    }
 }
 
 void MainWindow::init()
@@ -2210,7 +2148,11 @@ void MainWindow::attachModelToViews(const int collectionId)
 {
     if (!collectionId) { //0 stands for invalid
         m_formView->setModel(nullptr);
+        m_recordListView->setModel(nullptr);
         m_tableView->setModel(nullptr);
+        m_cardView->setModel(nullptr);
+        m_recordListView->setVisible(false);
+        refreshSummaryBar();
         return;
     }
 
@@ -2234,11 +2176,27 @@ void MainWindow::attachModelToViews(const int collectionId)
 
     //set model on views
     m_formView->setModel(m_currentModel);
+    m_recordListView->setModel(m_currentModel);
+    if (m_currentModel->columnCount() > 1)
+        m_recordListView->setModelColumn(1);
+    m_recordListView->setVisible(m_toggleRecordListAction->isChecked() && m_currentModel->rowCount() > 0);
     m_tableView->setModel(m_currentModel);
-    //share selection model between the two views
+    m_cardView->setModel(m_currentModel);
+    //share selection model between the views
     QItemSelectionModel *old = m_tableView->selectionModel();
     m_tableView->setSelectionModel(m_formView->selectionModel());
     delete old;
+    QItemSelectionModel *oldCard = m_cardView->selectionModel();
+    m_cardView->setSelectionModel(m_formView->selectionModel());
+    delete oldCard;
+    QItemSelectionModel *oldRec = m_recordListView->selectionModel();
+    m_recordListView->setSelectionModel(m_formView->selectionModel());
+    delete oldRec;
+
+    connect(m_currentModel, &QAbstractItemModel::dataChanged, this, &MainWindow::refreshSummaryBar);
+    connect(m_currentModel, &QAbstractItemModel::rowsInserted, this, &MainWindow::refreshSummaryBar);
+    connect(m_currentModel, &QAbstractItemModel::rowsRemoved, this, &MainWindow::refreshSummaryBar);
+    refreshSummaryBar();
 
     //if collection is empty
     //set form view as default
@@ -2256,7 +2214,9 @@ void MainWindow::detachModelFromViews()
 
     //content data views
     m_formView->setModel(nullptr);
+    m_recordListView->setModel(nullptr);
     m_tableView->setModel(nullptr);
+    m_cardView->setModel(nullptr);
     if (m_currentModel) {
         //connected signals are deleted too with the object
         delete m_currentModel;
@@ -2289,76 +2249,6 @@ void MainWindow::detachCollectionModelView()
     if (cm) {
         cv->detachModel();
     }
-}
-
-void MainWindow::initSync()
-{
-    SettingsManager s;
-    if (!s.isCloudSyncActive()) return;
-
-    createSyncConnections();
-    m_syncEngine->startSyncCheck();
-}
-
-void MainWindow::showSyncDialog(bool autoclose)
-{
-    //detach views
-    detachModelFromViews();
-    detachCollectionModelView();
-
-    //disable temporary sync connections
-    //to allow exclusive sync handling
-    //by the sync dialog
-    removeSyncConnections();
-    SyncProcessDialog syncDialog(this);
-    if (autoclose) syncDialog.enableAutoCloseAfterSync();
-
-    //if another dialog is open, show non modal
-    if (!isActiveWindow())
-        syncDialog.setWindowModality(Qt::NonModal);
-
-    syncDialog.exec();
-    createSyncConnections(); //enable sync connections again
-
-    int id = m_metadataEngine->getCurrentCollectionId();
-
-    //attach views
-    attachCollectionModelView();
-    m_metadataEngine->setCurrentCollectionId(id);
-
-    //update status widget
-    m_dockWidget->updateSyncStatusWidget();
-
-    //clear undo stack since id may not be valid anymore
-    m_undoStack->clear();
-}
-
-void MainWindow::createSyncConnections()
-{
-    //sync engine
-    connect(m_syncEngine, SIGNAL(sessionChanged()),
-            m_dockWidget, SLOT(updateSyncStatusWidget()));
-    connect(m_syncEngine, SIGNAL(sessionChanged()),
-            this, SLOT(syncStatusChanged()));
-    connect(m_syncEngine, SIGNAL(syncError(QString)),
-            this, SLOT(syncErrorSlot(QString)));
-    connect(m_syncEngine, SIGNAL(clientAlreadyLoggedIn()),
-            this, SLOT(syncClientAlreadyLoggedInSlot()));
-    connect(m_syncEngine, SIGNAL(sessionKeyChanged()),
-            this, SLOT(syncSessionKeyChangedSlot()));
-    connect(m_syncEngine, SIGNAL(newSyncRevisionAvailable()),
-            this, SLOT(syncNewRevisionAvailableSlot()));
-    connect(m_syncEngine, SIGNAL(syncRevisionConflict()),
-            this, SLOT(syncRevisionConflictSlot()));
-    connect(m_syncEngine, SIGNAL(authTokenExpired()),
-            this, SLOT(syncAuthTokenExpiredSlot()));
-}
-
-void MainWindow::removeSyncConnections()
-{
-    //sync engine
-    disconnect(m_syncEngine, nullptr, m_dockWidget, nullptr);
-    disconnect(m_syncEngine, nullptr, this, nullptr);
 }
 
 void MainWindow::checkAlarmTriggers()

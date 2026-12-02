@@ -44,9 +44,15 @@ public:
                             QString &editProperties,
                             QString &triggerProperties);
     void loadField(const int fieldId, const int collectionId);
+    void setAudio(bool audio) { m_audio = audio; }
+    void setGallery(bool gallery) { m_gallery = gallery; }
+    void setVideo(bool video) { m_video = video; }
 
 private:
     Ui::FilesFieldWizard *ui;
+    bool m_gallery = false;
+    bool m_audio = false;
+    bool m_video = false;
 };
 
 #endif // FILESFIELDWIZARD_H

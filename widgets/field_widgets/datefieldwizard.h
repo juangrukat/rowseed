@@ -45,10 +45,9 @@ public:
                             QString &triggerProperties);
     void loadField(const int fieldId, const int collectionId);
 
-private slots:
-    void finishButtonClicked();
-
 private:
+    bool applyFieldChanges() override;
+
     Ui::DateFieldWizard *ui;
     bool m_alarmOnDate;
 };

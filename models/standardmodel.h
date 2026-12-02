@@ -34,7 +34,7 @@ class StandardModel : public QSqlTableModel
     Q_OBJECT
 
 public:
-    explicit StandardModel(MetadataEngine *meta, QObject *parent = nullptr);
+    explicit StandardModel(MetadataEngine *meta, int collectionId, QObject *parent = nullptr);
     ~StandardModel();
 
     /**
@@ -42,13 +42,13 @@ public:
      * and not directly from database column names
      */
     QVariant headerData(int section, Qt::Orientation orientation,
-                        int role = Qt::DisplayRole) const;
+                        int role = Qt::DisplayRole) const override;
 
     /**
      * Reimplemented sort to emit layoutChanged() signal so FormView
      * and any other attached view reloads its data after sort operation
      */
-    void sort(int column, Qt::SortOrder order);
+    void sort(int column, Qt::SortOrder order) override;
 
     /** Add a new empty record to the model */
     void addRecord();
@@ -57,7 +57,7 @@ public:
     void duplicateRecord(int row);
 
     /** Reimplemented to notify views that rows have been deleted (after deletion) */
-    bool removeRows(int row, int count, const QModelIndex &parent);
+    bool removeRows(int row, int count, const QModelIndex &parent = QModelIndex()) override;
 
     /**
      * This method has been introduced as a workaround for the default
@@ -67,8 +67,10 @@ public:
      */
     int realRowCount();
 
-    /** Reimplement to avoid edits on read only session */
-    bool setData(const QModelIndex &index, const QVariant &value, int role);
+    bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
+    void recalculateRow(int row);
+    QString editError() const { return m_editError; }
+    static QString searchFilter(int collection, const QString &query);
 
 signals:
     /** Emitted after a model sort operation */
@@ -85,6 +87,8 @@ signals:
 
 private:
     MetadataEngine *m_metadataEngine;
+    int m_collectionId;
+    QString m_editError;
 };
 
 #endif // STANDARDMODEL_H

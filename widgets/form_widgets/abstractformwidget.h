@@ -66,7 +66,7 @@ public:
     void setFieldId(int columnId);
 
     /** Return the fieldId/columnId which this widget is representing */
-    int getFieldId();
+    int getFieldId() const;
 
     /** Clear/Reset the content of the form widget */
     virtual void clearData() = 0;

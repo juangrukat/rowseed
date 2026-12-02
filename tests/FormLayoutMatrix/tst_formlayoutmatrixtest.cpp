@@ -452,7 +452,7 @@ void FormLayoutMatrixTest::testSimplifyMatrix1()
     f.setFormWidget(&a, 5, 5);
 
     qDebug() << "Matrix before simplify()" << f.toString();
-    f.simplifyMatrix();
+    f.simplifyMatrix(true);
 
     QVERIFY(f.columnCount() == 1);
     QVERIFY(f.rowCount() == 1);
@@ -481,7 +481,7 @@ void FormLayoutMatrixTest::testSimplifyMatrix2()
     f.setFormWidget(&c, 5, 5);
 
     qDebug() << "Matrix before simplify()" << f.toString();
-    f.simplifyMatrix();
+    f.simplifyMatrix(true);
 
     QVERIFY(f.columnCount() == 6);
     QVERIFY(f.rowCount() == 6);

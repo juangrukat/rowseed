@@ -46,7 +46,7 @@
        <item>
         <widget class="QLabel" name="label_7">
          <property name="text">
-          <string>External data can be imported to Symphytum by choosing the apropriate file format and its properties. A new collection is created for each imported dataset.</string>
+          <string>External data can be imported to Rowseed by choosing the apropriate file format and its properties. A new collection is created for each imported dataset.</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>

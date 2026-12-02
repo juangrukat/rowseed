@@ -36,11 +36,22 @@ ProgressFieldWizard::~ProgressFieldWizard()
     delete ui;
 }
 
+void ProgressFieldWizard::setRating(bool rating)
+{
+    m_rating = rating;
+    if (m_rating) {
+        ui->spinBox->setRange(1, 10);
+        ui->spinBox->setValue(5);
+    }
+}
+
 void ProgressFieldWizard::getFieldProperties(QString &displayProperties,
                                            QString &editProperties,
                                            QString &triggerProperties)
 {
     //create display properties metadata string
+    if (m_rating)
+        displayProperties.append("rating:1;");
     displayProperties.append("max:" +
                              QString::number(ui->spinBox->value())
                              + ";");
@@ -65,6 +76,8 @@ void ProgressFieldWizard::loadField(const int fieldId, const int collectionId)
                                                       fieldId, collectionId);
     MetadataPropertiesParser displayParser(displayProperties);
     if (displayParser.size()) {
+        if (displayParser.getValue("rating") == "1")
+            setRating(true);
         bool ok;
         int max = displayParser.getValue("max").toInt(&ok);
         if (ok)

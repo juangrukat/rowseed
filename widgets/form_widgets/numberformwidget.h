@@ -58,8 +58,10 @@ public:
                          Very large numbers are shown in scientific notation */
         DecimalNormal, /**< The decimal dot is always shown with the precision
                             specified by m_precision */
-        ScientificNotation /**< All values are shown in scientific notation
+        ScientificNotation, /**< All values are shown in scientific notation
                                 with the precision specified by m_precision */
+        Currency, /**< Formatted with currency symbol and precision */
+        Percentage /**< Formatted with trailing % sign */
     };
 
 protected slots:
@@ -83,6 +85,7 @@ private:
     bool m_markNegative; /**< If true, negative values are marked red */
     bool m_markEmpty; /**< If data is empty mark field */
     DisplayMode m_displayMode; /**< The preferred display mode */
+    QString m_currencySymbol;
 };
 
 #endif // NUMBERFORMWIDGET_H

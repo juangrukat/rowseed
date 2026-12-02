@@ -39,12 +39,16 @@ class ViewToolBarWidget : public QWidget
     Q_OBJECT
 
 public:
+    QString searchText() const;
+    void setSearchText(const QString &query);
+
     explicit ViewToolBarWidget(QWidget *parent = nullptr);
 
     /** This enum indicates the possible view modes */
     enum ViewMode {
         FormViewMode, /**< Form-like view mode */
-        TableViewMode /**< Table-like view mode */
+        TableViewMode, /**< Table-like view mode */
+        CardViewMode /**< Visual card grid view mode */
     };
 
     /** This method is used to set the view mode buttons to the specified state */
@@ -63,6 +67,9 @@ signals:
 
     /** Emitted on table-view-mode button click */
     void tableViewModeSignal();
+
+    /** Emitted on card-view-mode button click */
+    void cardViewModeSignal();
 
     /** Emitted on next record button click */
     void nextRecordSignal();
@@ -90,6 +97,8 @@ signals:
 
     /** Emitted on search event */
     void searchSignal(const QString &s);
+    void savedSearchesRequested();
+    void filterBuilderRequested();
 
 private slots:
     /** Called on return key press on SearchLineEdit */
@@ -115,8 +124,12 @@ private:
     QToolButton *m_nextRecordButton;
     QPushButton *m_formViewButton;
     QPushButton *m_tableViewButton;
+    QPushButton *m_cardViewButton;
     QButtonGroup *m_viewModeButtonGroup;
     SearchLineEdit *m_searchLineEdit;
+    QToolButton *m_filterPill;
+    QToolButton *m_clearFilterPill;
+    QString m_smartFilter;
 };
 
 #endif // VIEWTOOLBARWIDGET_H

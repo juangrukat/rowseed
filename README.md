@@ -1,130 +1,210 @@
-[![Snap Status](https://build.snapcraft.io/badge/joshirio/symphytum-build.snapcraft.io.svg)](https://build.snapcraft.io/user/joshirio/symphytum-build.snapcraft.io)
+# Rowseed
 
-![logo](https://raw.githubusercontent.com/giowck/symphytum/master/stuff/logo/symphytum_64.png "Symphytum")
-# Symphytum
-Symphytum is a personal database software for everyone who desires to manage and organize data in an easy and intuitive way, without having to study complex database languages and software user interfaces.        
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#build-from-source-macos-linux-windows)
+[![Storage](https://img.shields.io/badge/Storage-Local%20SQLite-003B57.svg)](#where-your-files-live)
+[![MCP Ready](https://img.shields.io/badge/AI--Ready-MCP%20Server-6f42c1.svg)](#supercharged-with-your-ai-assistant-mcp--local-api)
 
-**Table of Contents**
-* [Introduction](#introduction)
-    * [Features](#features)
-    * [How it Looks](#how-it-looks)
-    * [Wiki and User Guide](#wiki-and-user-guide)
-* [Download](#download)
-    * [Windows](#windows)
-        * [Installer](#installer)
-        * [Portable ZIP Archive](#portable-zip-archive)
-    * [macOS](#macos)
-    * [Linux](#linux)
-        * [Ubuntu Based](#ubuntu-based)
-        * [Arch Linux Based](#arch-linux-based)
-        * [AppImage](#appimage)
-        * [Snap](#snap)
-* [Build from Source](#build-from-source)
-* [Contribute](#contribute)
-* [License](#license)
-* [Donate](#donate)
+### The Free, Local-First Personal Database — In the Spirit of Bento & Tap Forms
 
-## Introduction
-Symphytum is a free and open-source personal database software written in C++ and Qt for Windows, macOS and Linux. Design and edit simple databases in a visual and intuitive way, without any need to study complex database languages. Symphytum is directed at users who just want to organize data in custom designed collections without giving up advantages of database engines like fast loading speed, large data set handling, fast searching, sorting and more.
+**Organize everything in your life, your way — without subscriptions, cloud lock-in, or writing a single line of SQL.**
 
-Manage all kind of data ranging from contacts, inventory, any type of collection, customers and so on. There are limitations though, Symphytum is not able to handle relational data and automatic field calculations yet. Also the import from CSV files is very limited, all imported data sets are handled just as text fields, future improvements to the import dialog, to specify each field type, are planned though.
+Remember how effortless **Mac Bento** made organizing recipes, home inventory, projects, and collections? Or love the power of **Tap Forms** — custom forms, calculated fields, linked collections, photo galleries, saved searches, and PDF reports — but want something **100% free, open-source, and stored in plain SQLite files you own forever**?
 
-Symphytum is able to synchronise your data through different cloud services like Dropbox or MEGA. It can detect and handle sync conflicts in case multiple user are using the same database via a supported cloud service.
+**Rowseed** brings the best of Bento and Tap Forms to a fast, native desktop app — and adds **built-in local AI assistant support (MCP)** so you can design forms, import data, or query your collections in plain English.
 
-Technically Symphytum is powered by the SQLite database engine, which is the leading embedded database solution, used in many mobile apps and modern computer programs, like web browsers, media players and email clients.
-SQLite is tiny, efficient and very fast. It can handle huge amount of data while being highly resistant to data corruption. 
+<p align="center">
+  <img src="docs/screenshots/form-view.png" alt="Rowseed Form View — Home Inventory with star ratings, calculated totals, color-coded categories, photo gallery, and Markdown notes" width="100%" />
+</p>
 
-### Features
-* **Fields Are Not Just Text**. Design your input forms with support for different data types: text, numeric, date, progress, image, file list, checkbox, combobox, etc.
-* **Two Views On The Same Data**. Use the form view for structured data input and representation, use the table-like view for searching, sorting and comparing.
-* **Dynamic Layout Engine**. Rearrange dynamically your database layout by drag and drop in form view.
-* **Integrated Cloud Sync**. Using Symphytum across multiple computers is a joy. Your data is always automatically synchronised everywhere. Drivers for cloud services such as Dropbox and MEGA are included.
-* **Sync Conflict Management**. Symphytum manages synchronisation conflicts for you. While only one session with write access is allowed at the same time, other computers may access the database in read-only mode during an open session.
-* **Date Reminder**. Date fields keep you informed on tasks, appointments or birthdays, if requested. All Reminders, once triggered, are listed in one place.
-* **Fast Search**. Search while typing with highlighted results in a table view.
-* **Backup and Export**. Backup your data with a simple backup wizard and export your data to CSV.
-* **Multilingual**. User interface available in English, German, Polish, French and Italian. More info at the [project Wiki](https://github.com/giowck/symphytum/wiki/Help-Translate-Symphytum).
-
-
-### How it Looks
-Some screenshots showing the form view, table view, dynamic layout engine and the field addition dialog.
-
-![form_view_img](https://raw.githubusercontent.com/giowck/symphytum/master/stuff/screenshots/mainwindow.png "Form view")
-![table_view_img](https://raw.githubusercontent.com/giowck/symphytum/master/stuff/screenshots/tablieview.png "Table view")
-![dynamic_layout_img](https://raw.githubusercontent.com/giowck/symphytum/master/stuff/screenshots/dynamic_layout.gif "Dynamic layout engine")
-
-![add_field_img](https://raw.githubusercontent.com/giowck/symphytum/master/stuff/screenshots/addfield.png "Add field")
-
-### Wiki and User Guide
-Please visit the [project wiki](https://github.com/giowck/symphytum/wiki) for additional information and an user guide.
-
-## Download
-Please see the appropriate download section for your operating system below.
-General releases, source archives and other info can be found on the [releases](https://github.com/giowck/symphytum/releases) page. Thank you for downloading Symphytum, please consider a small [donation](https://github.com/giowck/symphytum/blob/master/doc/donate.md) if you like it.
-
-### Windows
-For Windows 7, 8 and 10 32 or 64 bit
-
-#### Installer
-Download the Windows installer [symphytum-2.6-setup.exe](https://github.com/giowck/symphytum/releases/download/v2.6/symphytum-2.6-setup.exe)
-
-#### Portable ZIP Archive
-A portable ZIP for Windows is just a ZIP archive that, once extracted, can be moved and launched on any machine. The personal data is contained inside the folder alongside the main executable (symphytum.exe).
-
-Download [Symphytum-windows-portable.zip](https://github.com/giowck/symphytum/releases/download/v2.6/Symphytum-windows-portable.zip)
+> **100% private & offline by default.** Zero accounts, zero telemetry, zero monthly fees. Everything lives in a clean, visible folder (`~/Documents/Rowseed`) powered by SQLite — back it up with Time Machine, copy it anywhere, or inspect it with any SQLite tool.
 
 ---
+
+## Table of Contents
+* [Visual Tour: Three Views for Every Collection](#visual-tour-three-views-for-every-collection)
+* [Why Switch from Bento, Tap Forms, Airtable, or Spreadsheets?](#why-switch-from-bento-tap-forms-airtable-or-spreadsheets)
+* [What You Can Organize (8 Built-In Templates)](#what-you-can-organize-8-built-in-templates)
+* [23 Rich Field Types](#23-rich-field-types)
+* [Supercharged With Your AI Assistant (MCP & Local API)](#supercharged-with-your-ai-assistant-mcp--local-api)
+* [Try It in 60 Seconds (Example Showcase Database)](#try-it-in-60-seconds-example-showcase-database)
+* [Where Your Files Live](#where-your-files-live)
+* [Build from Source (macOS, Linux, Windows)](#build-from-source-macos-linux-windows)
+* [License & Credits](#license--credits)
+
+---
+
+## Visual Tour: Three Views for Every Collection
+
+Switch instantly with the **FORM | TABLE | CARDS** bar — every collection automatically gets all three views:
+
+### Table View — Spreadsheet Speed + Live Totals
+Sort by any column, edit inline, see color-coded categories and star ratings at a glance, and get live **Sum / Average / Min / Max** calculations in the footer bar.
+
+<p align="center">
+  <img src="docs/screenshots/table-view.png" alt="Rowseed Table View — Home Inventory with color-coded categories, star ratings, currency formatting, and live Sum footer bar" width="100%" />
+</p>
+
+### Card View — Visual Photo Grid
+Browse movies, books, recipes, home inventory, or art collections as crisp visual cards with cover photos and key metadata.
+
+<p align="center">
+  <img src="docs/screenshots/card-view.png" alt="Rowseed Card View — Visual photo grid for collections" width="100%" />
+</p>
+
+---
+
+## Why Switch from Bento, Tap Forms, Airtable, or Spreadsheets?
+
+Spreadsheets break down the moment you add photos, receipts, long notes, or relationships. Cloud tools like Airtable and Notion lock your personal data behind subscriptions and internet connections. Rowseed gives you the full personal-database experience natively on your machine:
+
+| What Bento & Tap Forms Users Love | How Rowseed Delivers It |
+| :--- | :--- |
+| **Visual Form Designer** | Drag, drop, and resize fields directly on your form canvas — plus **1-click Quick Add** for common fields. |
+| **Form, Spreadsheet & Gallery Views** | Switch anytime with **FORM \| TABLE \| CARDS** — Master–Detail cards, sortable tables with live **Sum / Avg / Min / Max** footers, or a visual photo grid. |
+| **Rich Media & Actionable Fields** | 23 field types: photo galleries with arrow-key lightbox, video clips with thumbnails, audio recordings, star ratings, Markdown notes, and clickable Call / Mail / Web / Maps buttons. |
+| **Formulas & Linked Collections** | Auto-calculate totals (`[Unit Value] * [Quantity]`, `$today`, `$now`) and connect records across collections with **Link to Collection**. |
+| **Smart Searches & Filtering** | Instant as-you-type search plus a visual **AND/OR Filter Builder** (`Filter: 2 rules (AND) ×`) that saves into reusable **Saved Searches** with custom icons. |
+| **Print & PDF Reports** | Choose fields, sort order, and smart pagination (**Keep records together** or **One record per page**) to print or export clean PDFs. |
+| **Easy Migration from Existing Apps** | **Smart CSV Import** auto-detects numbers, currency, dates, checkboxes, URLs, emails, and phone numbers from Bento, Tap Forms, Numbers, or Excel exports. |
+| **Multiple Workspaces & Auto-Backups** | Keep *Personal*, *Work*, and *Client* databases completely separate, with **automatic rolling backups** (last 5) on quit. |
+| **Price, Privacy & Openness** | **Free & open-source (AGPLv3) forever.** Plain SQLite (`data.db`) + a normal `files/` folder. Zero subscriptions, zero telemetry. |
+| **AI-Native (MCP Built-In)** | Connect Claude, Cursor, or Antigravity over a private local socket to build collections, tidy forms, or fill in records live. |
+
+---
+
+## What You Can Organize (8 Built-In Templates)
+
+Start from a blank canvas or click **New from Template...** to launch a polished collection in seconds:
+
+* **Home Inventory** — items, rooms, purchase dates, currency values, automatic totals (`[Unit Value] * [Quantity]`), warranties, and photo galleries for insurance peace of mind
+* **Contacts** — people, companies, clickable phone/email/website links, map addresses, color-coded tags, and portraits
+* **Movies & TV** — posters, genre tags, watched checkboxes, 1–10 star ratings, trailers/video clips, and Markdown reviews
+* **Book Library** — book covers, reading status, progress bars, star ratings, and reading notes
+* **Recipes** — dish photos, prep + cook time auto-totals, ratings, source links, and Markdown ingredients & steps
+* **Expense Tracker** — currency amounts, color-coded categories, receipt attachments, and live totals in Table View
+* **Projects & Tasks** — priorities, statuses, due date reminders, progress bars, and project files
+* **Vehicle Maintenance** — service history, mileage, costs, shop map locations, and receipt photos
+
+---
+
+## 23 Rich Field Types
+
+| Category | Field Types |
+| :--- | :--- |
+| **Text & Notes** | Text (single-line or multi-line, defaults & auto-increment), Markdown Note (with live Preview), Section Heading |
+| **Numbers & Formulas** | Number (decimal, scientific, currency, percentage, defaults & auto-increment), Calculation (`[Price] * [Quantity]`, `$today`, `$now`), Progress bar, Rating (1–10 stars) |
+| **Dates & Reminders** | Date & Time (with built-in calendar picker & reminders), Creation Date, Modification Date |
+| **Choices & Relationships** | Checkbox, Pick List (optional color-coding & multi-select tags), Cascading Pick List (multi-level hierarchy), **Link to Collection** (pick a record from another collection & jump straight to it) |
+| **Contact & Maps** | Phone Number (Call button), Email Address (Mail button), Web Link (Open button), Location (Maps button) |
+| **Media & Attachments** | Image (single photo), Gallery (ordered photos with arrow-key Lightbox viewer), Video (ordered video clips with macOS thumbnails), File List (any documents/PDFs), Audio Recordings (record & play voice memos) |
+
+---
+
+## Supercharged With Your AI Assistant (MCP & Local API)
+
+Rowseed includes a built-in local workspace API and an MCP server ([tools/rowseed_mcp.py](tools/rowseed_mcp.py)) so your AI assistant can work directly inside your open Rowseed window — designing collections, arranging forms, adding/searching/updating records, attaching photos/videos/files, exporting CSV, or running SQL queries.
+
+All communication stays strictly on your machine over a private per-user local socket (no network ports opened).
+
+### MCP Client Setup
+
+1. Open **Rowseed**.
+2. Make sure **Python 3.10+** and [`uv`](https://docs.astral.sh/uv/) are installed.
+3. Add this to your MCP client config (using your actual paths):
+
+```json
+{
+  "mcpServers": {
+    "rowseed": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "/absolute/path/to/rowseed/tools/rowseed_mcp.py",
+        "--app",
+        "/Users/yourname/Applications/Rowseed.app"
+      ]
+    }
+  }
+}
+```
+
+* Some clients need the full path to `uv` (e.g. `/opt/homebrew/bin/uv`).
+* On Linux/Windows, pass the path to the `Rowseed` executable for `--app`.
+* **19 MCP tools:** `list_collections`, `describe_collection`, `create_collection`, `rename_collection`, `delete_collection`, `add_field`, `modify_field`, `delete_field`, `list_records`, `search_records`, `insert_record`, `update_record`, `delete_record`, `attach_files`, `get_form`, `preview_form`, `apply_form`, `export_csv`, `query_sql`.
+
+### Local JSON API
+
+Scripts can also talk directly to the open Rowseed app by piping a compact JSON request to `--workspace-request`:
+
+```sh
+printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
+  ~/Applications/Rowseed.app/Contents/MacOS/Rowseed --workspace-request
+```
+
+See [tools/README.md](tools/README.md) for more examples.
+
+---
+
+## Try It in 60 Seconds (Example Showcase Database)
+
+Want to see Rowseed in action with real sample data right away? Generate the bundled showcase workspace — pre-loaded with *Home Inventory*, *Favorite Recipes*, *Projects & Tasks*, and *Contacts* (the exact database shown in the screenshots above):
+
+```sh
+python3 tools/create_showcase_db.py --out ~/Documents/Rowseed-Showcase
+```
+
+Then in Rowseed, choose **File → Switch Workspace → Open Workspace Folder...** and select `~/Documents/Rowseed-Showcase`.
+
+---
+
+## Where Your Files Live
+
+By default, Rowseed stores your workspace in a visible folder at `~/Documents/Rowseed`:
+* `data.db` — standard SQLite database containing all collections in that workspace
+* `files/` — all images, galleries, videos, audio recordings, and file attachments
+* `backups/` — automatic rolling backups (last 5) created on quit when enabled
+
+Change or reveal your workspace folder anytime from **Preferences → General → Database Directory** (**Reveal in Finder** / **Browse...**), or jump between separate workspaces via **File → Switch Workspace**. Each workspace folder keeps its own `data.db` and `files/` completely isolated.
+
+---
+
+## Build from Source (macOS, Linux, Windows)
+
+Rowseed builds with **Qt 5.15** (Core, GUI, Widgets, SQL with `QSQLITE`, Network, SVG, Print Support, Multimedia, and Qt Test).
 
 ### macOS
-For macOS 10.12 (Sierra) and later, 64bit
+```sh
+make macos QMAKE=/path/to/qt5/bin/qmake
+```
+Produces a bundled, ad-hoc signed `build/macos/Rowseed.app` (using [scripts/build-macos.sh](scripts/build-macos.sh)).
 
-Download [symphytum-2.6.dmg](https://github.com/giowck/symphytum/releases/download/v2.6/symphytum-2.6.dmg)
+### Linux
+```sh
+make linux
+```
+Produces `build/linux/rowseed` and `build/linux/rowseed.desktop` (using [scripts/build-linux.sh](scripts/build-linux.sh)).
+
+### Windows (PowerShell)
+```powershell
+.\scripts\build-windows.ps1 -QtBin "C:\Qt\5.15.2\msvc2019_64\bin"
+```
+Produces a self-contained `build\windows\dist\Rowseed.exe` with Qt DLLs deployed via `windeployqt`.
+
+### Run Tests
+```sh
+make test QMAKE=/path/to/qt5/bin/qmake
+# Or with AddressSanitizer + UndefinedBehaviorSanitizer:
+make test-asan QMAKE=/path/to/qt5/bin/qmake
+```
+
+See [doc/deployment/README.md](doc/deployment/README.md) for detailed packaging notes.
 
 ---
 
-### Linux
-For GNU/Linux, 64 bit. The AppImage should run on most linux machines, choose that if unsure.
+## License & Credits
 
-#### Ubuntu Based
-Ubuntu 18.04 and other derivatives such as Linux Mint, elementaryOS and other.
+Rowseed is licensed under the **GNU Affero General Public License v3.0 (AGPLv3)** — see [LICENSE](LICENSE).
 
-Download [symphytum-2.6-x86_64.deb](https://github.com/giowck/symphytum/releases/download/v2.6/symphytum-2.6-x86_64.deb)
-
-#### Arch Linux Based
-Arch Linux and derivatives like Manjaro can install Symphytum from the Arch User Repository (AUR).
-
-[Symphytum AUR package](https://aur.archlinux.org/packages/symphytum/)
-
-#### AppImage
-An [AppImage](https://appimage.org/) is a self containing executable which should run on most common modern Linux distributions. For more info on how to make the downloaded image executable, please visit [this page](https://discourse.appimage.org/t/how-to-make-an-appimage-executable/80). To improve the system integration of the AppImage, please visit the [AppImage Wiki](https://github.com/AppImage/AppImageKit/wiki).
-
-Download [Symphytum-x86_64.AppImage](https://github.com/giowck/symphytum/releases/download/v2.6/Symphytum-x86_64.AppImage)
-
-#### Snap
-A [Snap package](https://snapcraft.io/) is a new self containing distribution format, supposed to work on most Linux distributions (Ubuntu, Debian, Arch Linux, Fedora, etc). The technology is still young with some limitations.
-
-[Symphytum on the Snap Store](https://snapcraft.io/symphytum). The snap file can also be downloaded manually from the [releases](https://github.com/giowck/symphytum/releases) page. Note that snaps installed from the Snap Store are automatically updated, except the .snap file when downloaded and installed manually with `sudo snap install symphytum_amd64.snap --dangerous`.
-
-[![Get it from the Snap Store](https://snapcraft.io/static/images/badges/en/snap-store-black.svg)](https://snapcraft.io/symphytum)
-
-## Build from Source
-Unpack source archive   
-```
-cd symphytum
-qmake -config release
-make
-```
-See [doc/deployment/](https://github.com/giowck/symphytum/tree/master/doc/deployment) and [stuff/installers/](https://github.com/giowck/symphytum/tree/master/stuff/installers) for further information on dependencies and deployment. More detailed instructions will be published to the [project wiki](https://github.com/giowck/symphytum/wiki).
-
-## Contribute
-Report an issue, bug or feature proposal at the [project's issue tracker](https://github.com/giowck/symphytum/issues). For additional ways to contribute such as writing code, translating Symphytum and more please visit the [project wiki](https://github.com/giowck/symphytum/wiki).
-
-## License
-Symphytum is licensed under the BSD 2-Clause License, see [LICENSE](https://github.com/giowck/symphytum/blob/master/LICENSE). 
-You can use Symphytum for free and for any purprose.
-
-## Donate
-If you find Symphytum useful. please consider [donating](https://github.com/giowck/symphytum/blob/master/doc/donate.md) to support this project, thanks.
-
-Copyright (c) 2014-2020 Symphytum Developers  
-Copyright (c) 2012-2014 GIOWISYS Software UG
+Portions of Rowseed are derived from Symphytum (BSD 2-Clause License) — see [NOTICE](NOTICE) for full upstream attribution.

@@ -24,8 +24,13 @@
 //-----------------------------------------------------------------------------
 
 class QLabel;
+class QHBoxLayout;
 class QVBoxLayout;
 class QLineEdit;
+class QComboBox;
+class QToolButton;
+class QTextBrowser;
+class QFrame;
 class TextArea;
 
 
@@ -70,12 +75,26 @@ private:
     /** Update focus policy to accept focus and redirect it to the correct input field */
     void updateFocusPolicy();
 
+    void openActionLink();
+    void toggleMarkdownPreview(bool preview);
+    void populateLinkChoices();
+
     QLabel *m_fieldNameLabel;
+    QHBoxLayout *m_headerLayout;
+    QHBoxLayout *m_lineLayout;
     QLineEdit *m_lineEdit;
+    QComboBox *m_linkCombo;
+    QToolButton *m_actionButton;
+    QToolButton *m_previewButton;
     TextArea *m_textArea;
+    QTextBrowser *m_markdownPreview;
+    QFrame *m_sectionLine;
     QVBoxLayout *m_mainLayout;
     bool m_multiLine; /**< Indicates if the widget is displaying multiple lines */
     bool m_markEmpty; /**< If data is empty mark field */
+    QString m_variant; /**< Optional display variant: phone, markdown, location, section, calc, link */
+    int m_linkCollectionId = 0;
+    int m_linkDisplayCol = 1;
 };
 
 #endif // TEXTFORMWIDGET_H

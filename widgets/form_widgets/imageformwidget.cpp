@@ -11,7 +11,6 @@
 #include "../../utils/formwidgetvalidator.h"
 #include "../../components/metadataengine.h"
 #include "../../components/filemanager.h"
-#include "../../components/sync_framework/syncsession.h"
 #include "../mainwindow.h"
 
 #include <QtWidgets/QLabel>
@@ -53,7 +52,7 @@ ImageFormWidget::ImageFormWidget(QWidget *parent) :
     m_mainLayout = new QVBoxLayout(this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel {color: gray;}");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
 
     //no image frame
     m_noImageFrame = new QFrame(this);
@@ -240,13 +239,11 @@ void ImageFormWidget::contextMenuEvent(QContextMenuEvent *event)
     }
 
     QMenu menu(this);
-    if (!SyncSession::IS_READ_ONLY)
-        menu.addAction(m_selectAction);
+    menu.addAction(m_selectAction);
     if (m_currentFileId) {
         menu.addAction(m_openAction);
         menu.addAction(m_saveAsAction);
-        if (!SyncSession::IS_READ_ONLY)
-            menu.addAction(m_deleteAction);
+        menu.addAction(m_deleteAction);
     }
     menu.exec(event->globalPos());
 }
@@ -337,22 +334,6 @@ void ImageFormWidget::dragEnterEvent(QDragEnterEvent *event)
 
 void ImageFormWidget::dropEvent(QDropEvent *event)
 {
-    if (SyncSession::IS_READ_ONLY) {
-        //on invalid input show message
-        QString errorMessage;
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
     if (event->mimeData()->hasUrls()) {
         QList<QUrl> urls = event->mimeData()->urls();
         //find first image
@@ -405,22 +386,6 @@ void ImageFormWidget::validateData()
 
 void ImageFormWidget::browseButtonClicked()
 {
-    if (SyncSession::IS_READ_ONLY) {
-        //on invalid input show message
-        QString errorMessage;
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
     QString file = QFileDialog::getOpenFileName(this,
                                                 tr("Import Image"),
                                                 QDir::homePath(),
@@ -536,7 +501,7 @@ void ImageFormWidget::openActionTriggered()
 
 void ImageFormWidget::setupFocusPolicy()
 {
-    m_browseButton->setFocusPolicy(Qt::ClickFocus);
+    m_browseButton->setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(m_browseButton);
     setFocusPolicy(Qt::StrongFocus);
 }

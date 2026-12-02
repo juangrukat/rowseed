@@ -1,7 +1,10 @@
 *.DS_Store
 *~
-Makefile*
 object_script.*
 *.pro.user*
 .directory
-./doc/doxygen/*
+.qmake.stash
+build/
+dist/
+__pycache__/
+*.pyc

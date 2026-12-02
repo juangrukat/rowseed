@@ -36,7 +36,7 @@ void MetadataPropertiesParserTest::testGetValue()
     QVERIFY(parser2.size() == 0);
 
     MetadataPropertiesParser parser3(validInvalidMix);
-    QVERIFY(parser3.size() == 2);
+    QCOMPARE(parser3.size(), 1);
     QVERIFY(parser3.getValue("asd") == QString(""));
     QVERIFY(parser3.getValue("lol") == QString("rofl"));
     QVERIFY(parser3.getValue("l33t") == QString(""));

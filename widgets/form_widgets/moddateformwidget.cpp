@@ -32,7 +32,7 @@ ModDateFormWidget::ModDateFormWidget(QWidget *parent) :
     m_lineEdit->setReadOnly(true);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel {color: gray;}");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
     QColor c = PlatformColorService::getHighlightColor();
     QString style;
     //generate style
@@ -40,7 +40,7 @@ ModDateFormWidget::ModDateFormWidget(QWidget *parent) :
                 "QLineEdit {"
                 "border-radius: 7px;"
                 "padding: 5px;"
-                "border: 2px solid lightgray;"
+                "border: 1px solid palette(midlight);"
                 "}"
                 );
     style.append(QString(
@@ -139,5 +139,5 @@ void ModDateFormWidget::setupFocusPolicy()
 {
     m_lineEdit->setFocusPolicy(Qt::ClickFocus);
     setFocusProxy(m_lineEdit);
-    setFocusPolicy(Qt::StrongFocus);
+    setFocusPolicy(Qt::ClickFocus);
 }

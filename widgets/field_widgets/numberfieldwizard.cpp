@@ -12,6 +12,13 @@
 #include "../../components/metadataengine.h"
 #include "../../utils/metadatapropertiesparser.h"
 
+#include <QCheckBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QVBoxLayout>
+
 
 //-----------------------------------------------------------------------------
 // Public
@@ -25,6 +32,23 @@ NumberFieldWizard::NumberFieldWizard(const QString &fieldName,
 {
     ui->setupUi(this);
 
+    ui->notationComboBox->addItem(tr("Currency"));
+    ui->notationComboBox->addItem(tr("Percentage"));
+
+    auto *extraBox = new QGroupBox(tr("Currency & Default Value"), this);
+    auto *extraForm = new QFormLayout(extraBox);
+    m_currencyLabel = new QLabel(tr("Currency symbol:"), extraBox);
+    m_currencySymbolEdit = new QLineEdit("$", extraBox);
+    m_currencySymbolEdit->setMaximumWidth(64);
+    m_defaultValueEdit = new QLineEdit(extraBox);
+    m_defaultValueEdit->setPlaceholderText(tr("Optional default for new records"));
+    m_autoIncCheckBox = new QCheckBox(tr("Auto-increment on new records (1, 2, 3...)"), extraBox);
+    extraForm->addRow(m_currencyLabel, m_currencySymbolEdit);
+    extraForm->addRow(tr("Default value:"), m_defaultValueEdit);
+    extraForm->addRow(m_autoIncCheckBox);
+    if (auto *vbox = qobject_cast<QVBoxLayout *>(layout()))
+        vbox->insertWidget(qMax(0, vbox->count() - 2), extraBox);
+
     connect(ui->backButton, SIGNAL(clicked()),
             this, SIGNAL(backSignal()));
     connect(ui->finishButton, SIGNAL(clicked()),
@@ -32,6 +56,7 @@ NumberFieldWizard::NumberFieldWizard(const QString &fieldName,
     connect(ui->notationComboBox, SIGNAL(currentIndexChanged(int)),
             this, SLOT(updateNotationBox()));
 
+    updateNotationBox();
     ui->finishButton->setFocus();
 }
 
@@ -63,15 +88,35 @@ void NumberFieldWizard::getFieldProperties(QString &displayProperties,
     case 2:
         displayMode = "scientific";
         break;
+    case 3:
+        displayMode = "currency";
+        break;
+    case 4:
+        displayMode = "percentage";
+        break;
     default:
         displayMode = "auto";
         break;
     }
     displayProperties.append("displayMode:" + displayMode + ";");
+    if (displayMode == "currency") {
+        QString sym = m_currencySymbolEdit->text().trimmed();
+        if (sym.isEmpty())
+            sym = "$";
+        sym.replace(":", "").replace(";", "");
+        displayProperties.append("currencySymbol:" + sym + ";");
+    }
 
     //create edit properties metadata string
     if (ui->requiredFieldCheckBox->isChecked())
         editProperties.append("noEmpty:1;");
+    if (m_autoIncCheckBox->isChecked())
+        editProperties.append("autoInc:1;");
+    else if (!m_defaultValueEdit->text().trimmed().isEmpty()) {
+        QString def = m_defaultValueEdit->text().trimmed();
+        def.replace(":", "\\colon").replace(";", "\\semicolon");
+        editProperties.append("defaultValue:" + def + ";");
+    }
 
     //create trigger properties metadata string
     //nothing for now
@@ -101,6 +146,14 @@ void NumberFieldWizard::loadField(const int fieldId, const int collectionId)
             ui->notationComboBox->setCurrentIndex(1);
         else if (m == QString("scientific"))
             ui->notationComboBox->setCurrentIndex(2);
+        else if (m == QString("currency"))
+            ui->notationComboBox->setCurrentIndex(3);
+        else if (m == QString("percentage"))
+            ui->notationComboBox->setCurrentIndex(4);
+
+        const QString sym = displayParser.getValue("currencySymbol");
+        if (!sym.isEmpty())
+            m_currencySymbolEdit->setText(sym);
     }
 
     //edit properties
@@ -110,7 +163,15 @@ void NumberFieldWizard::loadField(const int fieldId, const int collectionId)
     if (editParser.size()) {
         if (editParser.getValue("noEmpty") == "1")
             ui->requiredFieldCheckBox->setChecked(true);
+        if (editParser.getValue("autoInc") == "1")
+            m_autoIncCheckBox->setChecked(true);
+        QString def = editParser.getValue("defaultValue");
+        if (!def.isEmpty()) {
+            def.replace("\\colon", ":").replace("\\semicolon", ";");
+            m_defaultValueEdit->setText(def);
+        }
     }
+    updateNotationBox();
 }
 
 
@@ -120,6 +181,12 @@ void NumberFieldWizard::loadField(const int fieldId, const int collectionId)
 
 void NumberFieldWizard::updateNotationBox()
 {
-    bool enabled = ui->notationComboBox->currentIndex() != 0;
+    const int idx = ui->notationComboBox->currentIndex();
+    bool enabled = idx != 0;
     ui->precisionGroupBox->setEnabled(enabled);
+    const bool isCurrency = (idx == 3);
+    m_currencyLabel->setVisible(isCurrency);
+    m_currencySymbolEdit->setVisible(isCurrency);
+    if (isCurrency && ui->precisionSpinBox->value() == 6)
+        ui->precisionSpinBox->setValue(2);
 }

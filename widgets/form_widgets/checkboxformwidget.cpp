@@ -112,7 +112,7 @@ void CheckboxFormWidget::validateData()
 
 void CheckboxFormWidget::setupFocusPolicy()
 {
-    m_checkbox->setFocusPolicy(Qt::ClickFocus);
+    m_checkbox->setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(m_checkbox);
     setFocusPolicy(Qt::StrongFocus);
 }

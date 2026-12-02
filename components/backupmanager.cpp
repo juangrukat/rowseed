@@ -12,6 +12,7 @@
 #include "metadataengine.h"
 #include "../utils/definitionholder.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QThread>
 #include <QtCore/QDataStream>
 #include <QtCore/QFile>
@@ -47,6 +48,8 @@ void BackupTask::configureTask(const QString &path, BackupOp operation)
     if (m_currentOp == BackupOp::ExportOp) {
         m_contentFileList = MetadataEngine::getInstance()
                 .getAllContentFiles().values();
+    } else {
+        m_contentFileList = FileManager().getAllLocalFiles();
     }
 }
 
@@ -159,9 +162,6 @@ bool BackupTask::fullImport(const QString &filePath,
                             QString &errorMessage)
 {
     QMap<qint64, QString> fileOffset;
-    FileManager fileManager(this);
-    QStringList filesToRemove = fileManager.getAllLocalFiles();
-
     QFile srcFile(filePath);
     if (!srcFile.open(QIODevice::ReadOnly)) {
         errorMessage = tr("Failed to open file %1: %2")
@@ -208,11 +208,17 @@ bool BackupTask::fullImport(const QString &filePath,
     //calc progress
     int progress = 0;
     int totalSteps = 0;
-    totalSteps = 1 + filesToRemove.size() + fileOffset.size();
+    totalSteps = 1 + m_contentFileList.size() + fileOffset.size();
     emit progressSignal(progress, totalSteps);
 
-    //remove database file
-    DatabaseManager::getInstance().destroy(); //close db
+    // Close the main SQLite connection on the application thread before replacing its file.
+    auto *application = QCoreApplication::instance();
+    if (QThread::currentThread() == application->thread()) {
+        DatabaseManager::destroy();
+    } else {
+        QMetaObject::invokeMethod(application, &DatabaseManager::destroy,
+                                  Qt::BlockingQueuedConnection);
+    }
     if (!QFile::remove(m_dbPath)) {
         errorMessage = tr("Failed to remove current database file!");
         return false;
@@ -221,7 +227,7 @@ bool BackupTask::fullImport(const QString &filePath,
     emit progressSignal(++progress, totalSteps);
 
     //remove content files
-    foreach (QString s, filesToRemove) {
+    foreach (QString s, m_contentFileList) {
         if (!QFile::remove(m_filesDir + s)) {
             errorMessage = tr("Failed to remove file %1!").arg(m_filesDir + s);
             return false;

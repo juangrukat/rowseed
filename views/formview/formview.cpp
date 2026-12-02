@@ -31,7 +31,6 @@
 #include "emptyformwidget.h"
 #include "../../components/undocommands.h"
 #include "../../utils/formviewlayoutstate.h"
-#include "../../components/sync_framework/syncsession.h"
 
 #include <QtCore/QPropertyAnimation>
 #include <QtWidgets/QScrollBar>
@@ -71,7 +70,7 @@ QRect FormView::visualRect(const QModelIndex &index) const
 {
     if (index.isValid()) {
         int column = index.column();
-        if (column > 0) { //column 0 (ID) is not valid here
+        if (column > 0 && (column - 1) < m_formWidgetList.size() && m_formWidgetList.at(column - 1)) {
             return m_formWidgetList.at(column - 1)->geometry(); //-1 because column ID has not a form widget
         }
     }
@@ -122,7 +121,6 @@ QModelIndex FormView::indexAt(const QPoint &point) const
             }
         }
     }
-
 
     return index;
 }
@@ -354,9 +352,6 @@ void FormView::rowsInserted(const QModelIndex &parent, int start, int end)
 
 void FormView::contextMenuEvent(QContextMenuEvent *event)
 {
-    if (SyncSession::IS_READ_ONLY)
-        return;
-
     QMenu menu(this);
     menu.addAction(m_newRecordContextAction);
     menu.addAction(m_duplicateRecordContextAction);
@@ -489,7 +484,7 @@ void FormView::resizeEvent(QResizeEvent *event)
 
 void FormView::mousePressEvent(QMouseEvent *event)
 {
-    if (SyncSession::IS_READ_ONLY || m_layoutIsLocked)
+    if (m_layoutIsLocked)
         return;
 
     //set start drag pos for a possible drag operation
@@ -543,7 +538,7 @@ void FormView::mousePressEvent(QMouseEvent *event)
 }
 void FormView::mouseMoveEvent(QMouseEvent *event)
 {
-    if(SyncSession::IS_READ_ONLY || m_layoutIsLocked) {
+    if (m_layoutIsLocked) {
         return QAbstractItemView::mouseMoveEvent(event);
     }
 
@@ -728,9 +723,6 @@ void FormView::mouseReleaseEvent(QMouseEvent *event)
         //save new layout
         FormViewLayoutState newState(m_formLayoutMatrix, m_formWidgetList);
 
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
-
         //create undo action
         QUndoStack *stack = MainWindow::getUndoStack();
         if (stack) {
@@ -773,9 +765,6 @@ void FormView::mouseReleaseEvent(QMouseEvent *event)
 
         //save new layout
         FormViewLayoutState newState(m_formLayoutMatrix, m_formWidgetList);
-
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
 
         //create undo action
         QUndoStack *stack = MainWindow::getUndoStack();
@@ -838,6 +827,14 @@ void FormView::formWidgetDataChanged()
     QVariant oldData = index.data();
     QVariant newData = data;
     if (oldData != newData) {
+        if (!model()->setData(index, data)) {
+            auto *records = qobject_cast<StandardModel *>(model());
+            const QString error = records ? records->editError() : QString();
+            fw->setData(oldData);
+            if (MainWindow::getStatusBar())
+                MainWindow::getStatusBar()->showMessage(error.isEmpty() ? tr("Could not save the field.") : error, 8000);
+            return;
+        }
         QUndoStack *stack = MainWindow::getUndoStack();
         if (stack) {
             ModRecordCommand *cmd = new ModRecordCommand(
@@ -846,16 +843,6 @@ void FormView::formWidgetDataChanged()
                         oldData, newData);
             stack->push(cmd);
         }
-
-        //sync set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
-
-        //save data to model
-        model()->setData(index, data);
-
-        //emit view signal for data changes
-        //not needed because already emitted by setData() call above
-        //emit dataChanged(index, index);
 
         //update last modification field types, if any
         updateLastModified(m_currentRow, m_currentRow);
@@ -1241,7 +1228,6 @@ void FormView::selectFormWidget(int row, int column)
 
     m_isSelectedFW = true;
 
-
     //when a FW is selected, show 2 resize grips
     //on the right and bottom center
     if (!m_horizontalResizeGrip)
@@ -1404,7 +1390,7 @@ void FormView::populateFields()
                 QStringList wilds = beforeOr.split("%");
                 activeSearchString = wilds.at(1);
             } else  {
-                activeSearchString = "__no_active_filter_symphytum"; //avoid empty searches
+                activeSearchString = "__no_active_filter_rowseed"; //avoid empty searches
             }
         }
     }
@@ -1447,24 +1433,19 @@ void FormView::updateTabOrder()
         }
 
     //setup tab order
-    //using focus proxy as workaround for bug QTBUG-10907
-    int w = 0;
-    if (orderedList.size() > 0) {
-        //set initial order
-        QWidget *proxy = orderedList.at(0)->focusProxy();
-        if (proxy)
-            setTabOrder(this, proxy);
-        else
-            setTabOrder(this, orderedList.at(0));
-    }
-    while (w < orderedList.size() - 1) {
-        QWidget *widget = orderedList.at(w);
-        QWidget *next = orderedList.at(++w);
-        QWidget *proxy = widget->focusProxy();
-        if (proxy)
-            setTabOrder(proxy, next);
-        else
-            setTabOrder(widget, next);
+    //resolve nested focus proxies so Tab/Shift+Tab always traverse form fields in layout order
+    auto resolveProxy = [](QWidget *widget) -> QWidget * {
+        while (widget && widget->focusProxy())
+            widget = widget->focusProxy();
+        return widget;
+    };
+    QWidget *previous = this;
+    for (FormWidget *fw : orderedList) {
+        QWidget *target = resolveProxy(fw);
+        if (target && target != previous) {
+            setTabOrder(previous, target);
+            previous = target;
+        }
     }
 }
 
@@ -1635,36 +1616,40 @@ void FormView::setupViewBackground()
     SettingsManager sm;
     QString colorCode = sm.restoreProperty("backgroundColor", "formView").toString();
 
-    //not using style sheets because on OS X scrolling stops working on the view
-    //Qt bug workaround?
     QPalette p = QApplication::palette(this);
-    if (!colorCode.isEmpty()) {
-        p.setColor(QPalette::Base, QColor(colorCode));
+    if (!colorCode.isEmpty() && QColor(colorCode).isValid()) {
+        const QColor bg(colorCode);
+        const QColor fg(bg.lightness() >= 128 ? "#1D2024" : "#E6E8EC");
+        p.setColor(QPalette::Base, bg);
+        p.setColor(QPalette::Window, bg);
+        p.setColor(QPalette::WindowText, fg);
     }
 
     setPalette(p);
+    if (viewport()) {
+        viewport()->setAutoFillBackground(true);
+        viewport()->setPalette(p);
+        viewport()->update();
+    }
 }
 
 void FormView::setupViewFonts()
 {
     SettingsManager sm;
+    QString colorCode = sm.restoreProperty("backgroundColor", "formView").toString();
     QString fontSizeString = sm.restoreProperty("fontSize", "formView").toString();
     int fontSizeIndex = sm.restoreProperty("fontSizeIndex", "formView").toInt();
     QString fontFamily = sm.restoreProperty("fontFamily", "formView").toString();
     static QString defaultSystemFont = QApplication::font().family();
-    QString styleSheet;
+    QString fontRules;
 
     //font size
     if (fontSizeIndex == 0) { //auto mode
 #ifdef Q_OS_WIN
-        styleSheet.append("font-size: 13px;"); //make font bigger only on windows
-#else
-        styleSheet.clear(); //clear, use system's default on other systems
+        fontRules.append("font-size: 13px;"); //make font bigger only on windows
 #endif
-    } else if (fontSizeIndex == 1) { //system
-        styleSheet.clear(); //clear, use system's default
-    } else {
-        styleSheet.append(QString("font-size: %1;").arg(fontSizeString));
+    } else if (fontSizeIndex > 1) {
+        fontRules.append(QString("font-size: %1;").arg(fontSizeString));
     }
 
     //font style
@@ -1672,12 +1657,23 @@ void FormView::setupViewFonts()
         //use default
 #ifdef Q_OS_WIN
         //but on windows use different default font to make it better
-        styleSheet.append(" font-family: Segoe UI;");
+        fontRules.append(" font-family: Segoe UI;");
 #else
-        styleSheet.append(QString(" font-family: %1;").arg(defaultSystemFont));
+        fontRules.append(QString(" font-family: %1;").arg(defaultSystemFont));
 #endif
     } else {
-        styleSheet.append(QString(" font-family: %1;").arg(fontFamily));
+        fontRules.append(QString(" font-family: %1;").arg(fontFamily));
+    }
+
+    QString styleSheet = fontRules;
+    if (!colorCode.isEmpty() && QColor(colorCode).isValid()) {
+        const QColor bg(colorCode);
+        const QString fg = bg.lightness() >= 128 ? "#1D2024" : "#E6E8EC";
+        styleSheet.append(QString(" QWidget#qt_scrollarea_viewport { background-color: %1; }"
+                                  " QLabel { color: %2; }")
+                          .arg(bg.name(), fg));
+    } else {
+        styleSheet.append(" QWidget#qt_scrollarea_viewport { background-color: palette(base); }");
     }
 
     setStyleSheet(styleSheet);

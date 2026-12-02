@@ -25,14 +25,14 @@
 
 NumberFormWidget::NumberFormWidget(QWidget *parent) :
     AbstractFormWidget(parent), m_precision(6), m_markNegative(false),
-    m_markEmpty(false), m_displayMode(AutoDetect)
+    m_markEmpty(false), m_displayMode(AutoDetect), m_currencySymbol("$")
 {
     m_fieldNameLabel = new QLabel("Invalid Name", this);
     m_mainLayout = new QVBoxLayout(this);
     m_lineEdit = new QLineEdit(this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel {color: gray;}");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
 
     //on mac disable focus rect around rounded borders
     m_lineEdit->setAttribute(Qt::WA_MacShowFocusRect, 0);
@@ -85,10 +85,21 @@ void NumberFormWidget::setData(const QVariant &data)
         if (!empty)
             value = QString::number(data.toDouble(), 'e', m_precision);
         break;
+    case Currency:
+        if (!empty) {
+            const double num = data.toDouble();
+            value = (num < 0 ? "-" : "") + m_currencySymbol + locale.toString(qAbs(num), 'f', m_precision);
+        }
+        break;
+    case Percentage:
+        if (!empty)
+            value = QString::number(data.toDouble(), 'f', m_precision) + "%";
+        break;
     }
 
     //make use of the correct decimal point char
-    value.replace(".", locale.decimalPoint());
+    if (m_displayMode != Currency)
+        value.replace(".", locale.decimalPoint());
 
     m_lineEdit->setText(value);
 
@@ -98,7 +109,18 @@ void NumberFormWidget::setData(const QVariant &data)
 
 QVariant NumberFormWidget::getData() const
 {
-    QString s = m_lineEdit->text();
+    QString s = m_lineEdit->text().trimmed();
+    if (!m_currencySymbol.isEmpty())
+        s.remove(m_currencySymbol);
+    s.remove('%').remove(' ');
+    if (getFieldId() > 0 && FormWidgetValidator::isStrict(
+            MetadataEngine::getInstance().getFieldProperties(MetadataEngine::EditProperty, getFieldId()))) {
+        if (s.trimmed().isEmpty())
+            return {};
+        bool ok;
+        const double number = QLocale().toDouble(s, &ok);
+        return ok ? QVariant(number) : QVariant(s);
+    }
 
     //determine which of '.' or ',' is decimal point
     QChar notDecimal;
@@ -152,6 +174,14 @@ void NumberFormWidget::loadMetadataDisplayProperties(const QString &metadata)
         m_displayMode = DecimalNormal;
     else if (v == "scientific")
         m_displayMode = ScientificNotation;
+    else if (v == "currency")
+        m_displayMode = Currency;
+    else if (v == "percentage")
+        m_displayMode = Percentage;
+
+    const QString sym = parser.getValue("currencySymbol");
+    if (!sym.isEmpty())
+        m_currencySymbol = sym;
 
     v = parser.getValue("precision");
     bool ok; int p;
@@ -205,33 +235,28 @@ void NumberFormWidget::updateStyleSheet()
     //generate style
     style.append(
                 "QLineEdit {"
-                "border-radius: 7px;"
-                "padding: 5px;"
+                "border-radius: 6px;"
+                "background-color: palette(base);"
+                "color: palette(text);"
+                "padding: 5px 8px;"
                 );
     if (m_markNegative) {
         if (m_lineEdit->text().toDouble() < 0.0)
-            style.append("color: red;");
+            style.append("color: #E5484D;");
     }
     if (m_markEmpty && m_lineEdit->text().isEmpty()) {
-        style.append(
-                    "background-color: #FFDFDF;"
-                    "border: 2px solid #FF7979;"
-                    );
+        style.append("border: 1.5px solid #E5484D;");
     } else {
-        style.append("border: 2px solid lightgray;");
+        style.append("border: 1px solid palette(midlight);");
     }
-    style.append(QString(
-                     "}"
-                     "QLineEdit:focus { "
-                     "border: 2px solid rgb(%1, %2, %3);}")
-                 .arg(c.red()).arg(c.green()).arg(c.blue()));
+    style.append("} QLineEdit:focus { border: 1.5px solid palette(highlight); }");
 
     m_lineEdit->setStyleSheet(style);
 }
 
 void NumberFormWidget::setupFocusPolicy()
 {
-    m_lineEdit->setFocusPolicy(Qt::ClickFocus);
+    m_lineEdit->setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(m_lineEdit);
     setFocusPolicy(Qt::StrongFocus);
 }

@@ -20,11 +20,14 @@
 // Forward declarations
 //-----------------------------------------------------------------------------
 
+#include <QtCore/QVector>
+
 class QLabel;
 class QHBoxLayout;
 class QVBoxLayout;
 class QProgressBar;
 class QSpinBox;
+class QToolButton;
 
 
 //-----------------------------------------------------------------------------
@@ -63,14 +66,20 @@ protected slots:
 private:
     /** Set the focus policy to accept focus and to redirect it to input line */
     void setupFocusPolicy();
+    void rebuildRatingStars();
+    void updateRatingStars(int value);
 
     QLabel *m_fieldNameLabel;
     QProgressBar *m_progressBar;
     QSpinBox *m_spinBox;
+    QWidget *m_ratingContainer;
+    QHBoxLayout *m_ratingLayout;
+    QVector<QToolButton *> m_starButtons;
     QVBoxLayout *m_mainLayout;
     QHBoxLayout *m_progressLayout;
     int m_maxValue; /**< The max progress value */
     int m_lastValidProgress; /**< last valiud progress value */
+    bool m_rating; /**< Display as clickable star rating instead of progress bar */
 };
 
 #endif // PROGRESSFORMWIDGET_H

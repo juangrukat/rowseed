@@ -34,6 +34,7 @@
 namespace Ui {
 class AddFieldDialog;
 }
+class QPushButton;
 
 
 //-----------------------------------------------------------------------------
@@ -69,6 +70,7 @@ private slots:
 
     /** The wizard has finished the config process */
     void finishSlot();
+    void quickAddButtonClicked();
 
     /** Set predefined field names if available */
     void setDefaultNameSlot();
@@ -97,6 +99,7 @@ private:
     MetadataEngine::FieldType m_fieldType;
     int m_fieldId;
     int m_collectionId;
+    QPushButton *m_quickAddButton;
 };
 
 #endif // ADDFIELDDIALOG_H

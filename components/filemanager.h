@@ -5,9 +5,7 @@
   *        as content data are not stored directly in the sqlite database
   *        instead there are just copied to a directory and linked to
   *        a database table. This class handles all operations such
-  *        as file add/remove etc. All operations are sync aware, this means
-  *        that this component is integrated with sync services to keep track
-  *        of files that need to be uploaded/downloaded or deleted.
+  *        as adding and removing local attachments.
   * \author Giorgio Wicklein - GIOWISYS Software
   * \date 28/08/2012
   */
@@ -55,7 +53,8 @@ private:
 };
 
 class MetadataEngine;
-class SettingsManager;
+class QPixmap;
+class QSize;
 
 
 //-----------------------------------------------------------------------------
@@ -70,38 +69,18 @@ public:
     explicit FileManager(QObject *parent = nullptr);
     ~FileManager();
     
-    /** Whether local files were added/removed and need to be synced */
-    bool localFileChangesToSync();
-
     /** Return directory where db content files are saved */
     QString getFilesDirectory();
-
-    /** Return a list of files that should be downloaded (sync) */
-    QStringList fileListToDownload();
-
-    /** Return a list with all files (from files table of database) */
-    QStringList fullFileList();
-
-    /** Return a list of files that should be uploaded (sync) */
-    QStringList fileListToUpload();
-
-    /** Return a list of files that should be removed from cloud (sync) */
-    QStringList fileListToRemove();
+    static QPixmap imagePreview(const QString &filePath, const QSize &maximum);
+    static QString imageFilter();
+    int copyLocalAttachment(int fileId);
+    void discardLocalAttachment(int fileId);
 
     /** Return a list of files that are not in db but in local files dir */
     QStringList unneededLocalFileList();
 
     /** Return a list of files that are in database's file table but not used in records */
     QStringList orphanDatabaseFileList();
-
-    /** Remove the specified file from to upload list */
-    void removeFileFromUploadList(const QString &file);
-
-    /** Remove the specified file from to remove list */
-    void removeFileFromRemoveList(const QString &file);
-
-    /** Clear all file lists (to upload/to delete/to watch) */
-    void clearAllLists();
 
     /**
      * Start an async file add process.
@@ -125,12 +104,7 @@ public:
      */
     void startRemoveFile(const QString &file);
 
-    /**
-     * Open a content file and if sync is enabled the file is added
-     * to a file watch list to detect changes to that files. On next
-     * sync, if necessary, those files are handled.
-     * @param file - content file to open and watch for edits
-     */
+    /** Open a local attachment with its default application. */
     void openContentFile(const QString &file);
 
     /** Delete all content files saved in the files directory */
@@ -139,14 +113,7 @@ public:
     /** Get all local files that are in the files directory (not from db) */
     QStringList getAllLocalFiles();
 
-    /**
-     * Remove the specified file id from database's files table and if sync
-     * is enabled, add file to cloud delete list.
-     * This method is designed to delete directly all metadata
-     * related to the specified file.
-     * NOTE: the specified file is not deleted from file system only its metadata
-     * and cloud data.
-     */
+    /** Remove an attachment record from the files table. */
     void removeFileMetadata(const int fileId);
 
 public slots:
@@ -171,14 +138,10 @@ private slots:
 
 private:
     void createFileThreadConnections(QThread *thread, FileTask *fileTask);
-    void addFileToUploadList(const QString &file);
-    void addFileToDeleteList(const QString &file);
-    void addFileToWatchList(const QString &file);
 
     QString m_fileDirPath; /**< The path where content data files are saved */
     QThread *m_fileOpThread;
     MetadataEngine *m_metadataEngine;
-    SettingsManager *m_settingsManager;
 };
 
 #endif // FILEMANAGER_H

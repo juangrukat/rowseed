@@ -134,8 +134,10 @@ DatabaseManager::DatabaseManager()
         if (DefinitionHolder::WIN_PORTABLE) {
             dataDir = "portable_data";
         } else {
-            dataDir = QStandardPaths::standardLocations(
-                        QStandardPaths::DataLocation).at(0);
+            const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+            dataDir = docs.isEmpty()
+                    ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                    : (docs + "/" + DefinitionHolder::NAME);
         }
     }
     m_databaseName = "data.db";
@@ -225,8 +227,7 @@ void DatabaseManager::openDatabase()
 
 void DatabaseManager::closeDatabase()
 {
-    QSqlDatabase database = QSqlDatabase::database("main");
-    database.close();
+    QSqlDatabase::database("main", false).close();
     QSqlDatabase::removeDatabase("main");
 }
 
@@ -337,7 +338,7 @@ void DatabaseManager::initDatabase(QSqlDatabase &database)
 
     //copy example files
     QString filesDir = FileManager().getFilesDirectory();
-    QFile::copy(":/images/sample/symphytum.jpg", filesDir + "25993661ea0bdede9699836f9ba0956b.jpg");
+    QFile::copy(":/images/sample/botanical.jpg", filesDir + "25993661ea0bdede9699836f9ba0956b.jpg");
     QFile::copy(":/images/sample/calendula.jpg", filesDir + "81f87c38d8fd4cff00f35847e454e753.jpg");
     QFile::copy(":/images/sample/coffea.jpg", filesDir + "fd461a1f28d6682993422d65dafa2ddf.jpg");
 

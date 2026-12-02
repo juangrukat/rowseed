@@ -51,6 +51,10 @@ public:
      */
     bool validate(const QVariant &inputData, QString &errorMessage);
 
+    static bool isStrict(const QString &editProperties);
+    static QString strictError(MetadataEngine::FieldType type, const QVariant &value,
+                               const QString &editProperties, const QString &displayProperties);
+
 private:
     bool validateTextType(const QVariant &inputData, QString &errorMessage);
     bool validateNumericType(const QVariant &inputData, QString &errorMessage);

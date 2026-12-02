@@ -1,0 +1,851 @@
+#include "workspaceapi.h"
+
+#include "databasemanager.h"
+#include "filemanager.h"
+#include "metadataengine.h"
+#include "../models/standardmodel.h"
+#include "../utils/formwidgetvalidator.h"
+#include "../utils/cascadechoices.h"
+#include "../utils/metadatapropertiesparser.h"
+
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMap>
+#include <QSqlDriver>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QSqlRecord>
+#include <QSet>
+#include <QStringList>
+#include <QTextStream>
+#include <QUuid>
+
+namespace {
+
+using Reply = WorkspaceApi::Reply;
+using Field = MetadataEngine::FieldType;
+
+class Transaction
+{
+public:
+    explicit Transaction(QSqlDatabase database)
+        : db(database), active(db.transaction()) {}
+    ~Transaction() { if (active) db.rollback(); }
+
+    bool started() const { return active; }
+    bool commit()
+    {
+        if (!active || !db.commit())
+            return false;
+        active = false;
+        return true;
+    }
+
+private:
+    QSqlDatabase db;
+    bool active;
+};
+
+const QMap<QString, Field> types = {
+    {"text", Field::TextType}, {"phone", Field::TextType}, {"markdown", Field::TextType},
+    {"location", Field::TextType}, {"section", Field::TextType}, {"calculation", Field::TextType},
+    {"link", Field::TextType},
+    {"number", Field::NumericType}, {"date", Field::DateType},
+    {"created", Field::CreationDateType}, {"modified", Field::ModDateType},
+    {"checkbox", Field::CheckboxType}, {"choice", Field::ComboboxType}, {"progress", Field::ProgressType},
+    {"rating", Field::ProgressType}, {"cascade", Field::ComboboxType},
+    {"image", Field::ImageType}, {"files", Field::FilesType}, {"gallery", Field::FilesType},
+    {"audio", Field::FilesType}, {"video", Field::FilesType}, {"url", Field::URLTextType},
+    {"email", Field::EmailTextType}
+};
+
+Reply error(const QString &code, const QString &message)
+{
+    return {{{"error", QJsonObject{{"code", code}, {"message", message}}}}};
+}
+
+Reply result(const QJsonObject &value, int changed = 0, bool listChanged = false)
+{
+    return {{{"result", value}}, changed, listChanged};
+}
+
+struct Collection {
+    int id = 0;
+    QString name;
+    QString table;
+    QString metadata;
+    QMap<int, int> columns;
+};
+
+Collection readCollection(const QSqlDatabase &db, int id)
+{
+    QSqlQuery query(db);
+    query.prepare("SELECT name, table_name FROM collections WHERE _id=? AND type=?");
+    query.addBindValue(id);
+    query.addBindValue(int(MetadataEngine::StandardCollection));
+    if (!query.exec() || !query.next())
+        return {};
+
+    const QString table = query.value(1).toString();
+    Collection collection;
+    collection.id = id;
+    collection.name = query.value(0).toString();
+    collection.table = db.driver()->escapeIdentifier(table, QSqlDriver::TableName);
+    collection.metadata = db.driver()->escapeIdentifier(table + "_metadata", QSqlDriver::TableName);
+    if (!query.exec(QString("SELECT _id, key FROM %1 WHERE key GLOB 'col[0-9]*_type'").arg(collection.metadata)))
+        return {};
+    while (query.next()) {
+        const QString key = query.value(1).toString();
+        const int column = key.mid(3, key.size() - 8).toInt();
+        if (column > 0)
+            collection.columns.insert(query.value(0).toInt(), column);
+    }
+    return collection;
+}
+
+QString revision(const QJsonValue &value)
+{
+    const auto data = value.isArray() ? QJsonDocument(value.toArray()) : QJsonDocument(value.toObject());
+    return QString::fromLatin1(QCryptographicHash::hash(data.toJson(QJsonDocument::Compact),
+                                                        QCryptographicHash::Sha256).toHex());
+}
+
+QJsonObject position(const QRect &rect)
+{
+    return {{"x", rect.x()}, {"y", rect.y()}, {"width", rect.width()}, {"height", rect.height()}};
+}
+
+bool readPosition(const QJsonObject &json, QRect &rect)
+{
+    const int x = json.value("x").toInt(-1);
+    const int y = json.value("y").toInt(-1);
+    const int width = json.value("width").toInt(1);
+    const int height = json.value("height").toInt(1);
+    if (x < 0 || y < 0 || width < 1 || height < 1 || width > 12 || height > 30 ||
+            x > 12 - width || y > 1000 - height)
+        return false;
+    rect = QRect(x, y, width, height);
+    return true;
+}
+
+bool overlaps(const QVector<QRect> &placed, const QRect &rect)
+{
+    for (const auto &other : placed) {
+        if (other.intersects(rect))
+            return true;
+    }
+    return false;
+}
+
+QJsonObject describe(const Collection &collection)
+{
+    auto &metadata = MetadataEngine::getInstance();
+    QJsonArray fields;
+    QJsonArray placements;
+    for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it) {
+        const int column = it.value();
+        const Field type = metadata.getFieldType(column, collection.id);
+        const auto edit = metadata.getFieldProperties(MetadataEngine::EditProperty, column, collection.id);
+        const auto display = metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection.id);
+        QJsonObject field{
+            {"id", it.key()}, {"name", metadata.getFieldName(column, collection.id)},
+            {"type", type == Field::FilesType && MetadataPropertiesParser(display).getValue("gallery") == "1"
+                         ? QString("gallery") : types.key(type)}, {"strict", FormWidgetValidator::isStrict(edit)},
+            {"required", MetadataPropertiesParser(edit).getValue("noEmpty") == "1"}
+        };
+        if (type == Field::TextType) {
+            MetadataPropertiesParser properties(display);
+            field.insert("type", properties.getValue("phone") == "1" ? "phone"
+                                 : properties.getValue("markdown") == "1" ? "markdown"
+                                 : properties.getValue("location") == "1" ? "location"
+                                 : properties.getValue("section") == "1" ? "section"
+                                 : properties.getValue("calc") == "1" ? "calculation" : "text");
+            if (properties.getValue("calc") == "1") {
+                QString f = properties.getValue("formula");
+                f.replace("\\colon", ":").replace("\\semicolon", ";");
+                field.insert("formula", f);
+            }
+        } else if (type == Field::ProgressType) {
+            MetadataPropertiesParser properties(display);
+            field.insert("type", properties.getValue("rating") == "1" ? "rating" : "progress");
+        } else if (type == Field::FilesType) {
+            MetadataPropertiesParser properties(display);
+            field.insert("type", properties.getValue("audio") == "1" ? "audio"
+                                 : properties.getValue("video") == "1" ? "video"
+                                 : properties.getValue("gallery") == "1" ? "gallery" : "files");
+        }
+        if (type == Field::ComboboxType && CascadeChoices::enabled(display)) {
+            field.insert("type", "cascade");
+            field.insert("choices", CascadeChoices::tree(display));
+        } else if (type == Field::ComboboxType) {
+            field.insert("type", "choice");
+            QJsonArray choices;
+            const auto items = MetadataPropertiesParser(display).getValue("items").split(',', QString::SkipEmptyParts);
+            for (QString label : items) {
+                label.replace("\\comma", ",").replace("\\colon", ":").replace("\\semicolon", ";")
+                        .replace("\\doublequote", "\"").replace("\\singlequote", "'");
+                choices.append(label);
+            }
+            field.insert("choices", choices);
+        }
+        fields.append(field);
+        int x, y, width, height;
+        const bool placed = metadata.getFieldCoordinate(column, x, y, collection.id);
+        metadata.getFieldFormLayoutSize(column, width, height, collection.id);
+        QJsonObject placement{{"field_id", it.key()}};
+        if (placed) {
+            placement = position(QRect(x, y, qMax(1, width), qMax(1, height)));
+            placement.insert("field_id", it.key());
+        }
+        placements.append(placement);
+    }
+    return {{"id", collection.id}, {"name", collection.name}, {"fields", fields},
+            {"form", QJsonObject{{"version", 1}, {"placements", placements},
+                                  {"revision", revision(placements)}}}};
+}
+
+bool buildCascade(const QJsonArray &input, QJsonArray &output, int depth, int &count)
+{
+    if (depth > 8)
+        return false;
+    for (const auto &entry : input) {
+        const auto node = entry.toObject();
+        const auto label = node.value("label").toString().trimmed();
+        if (++count > 300 || label.isEmpty() || label.size() > 200)
+            return false;
+        QJsonArray children;
+        if (node.contains("children")) {
+            if (!node.value("children").isArray())
+                return false;
+            const auto list = node.value("children").toArray();
+            if (!list.isEmpty() && !buildCascade(list, children, depth + 1, count))
+                return false;
+        }
+        output.append(QJsonObject{{"label", label}, {"id", "c" + QUuid::createUuid().toString(QUuid::Id128)},
+                                  {"children", children}});
+    }
+    return true;
+}
+
+QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &result)
+{
+    const QString name = field.value("name").toString().trimmed();
+    const QString type = field.value("type").toString();
+    if (name.isEmpty() || name.size() > 200 || !types.contains(type))
+        return "Every field needs a valid name and type.";
+
+    QString display = type == "gallery" ? QString("gallery:1;")
+                     : type == "audio" ? QString("audio:1;")
+                     : type == "video" ? QString("video:1;")
+                     : type == "phone" ? QString("phone:1;")
+                     : type == "markdown" ? QString("markdown:1;")
+                     : type == "location" ? QString("location:1;")
+                     : type == "section" ? QString("section:1;")
+                     : type == "calculation" ? QString("calc:1;")
+                     : type == "rating" ? QString("rating:1;max:5;")
+                     : type == "progress" ? QString("max:100;") : QString();
+    if (type == "choice") {
+        QStringList choices;
+        for (const auto &item : field.value("choices").toArray()) {
+            QString label = item.toString().trimmed();
+            if (label.isEmpty())
+                return "Pick list choices must be nonempty text.";
+            choices.append(label.replace(",", "\\comma").replace(":", "\\colon").replace(";", "\\semicolon")
+                                 .replace("\"", "\\doublequote").replace("'", "\\singlequote"));
+        }
+        if (choices.isEmpty() || choices.size() > 200)
+            return "A pick list needs one to 200 choices.";
+        display = "items:" + choices.join(',') + ";";
+    } else if (type == "cascade") {
+        QJsonArray choices;
+        int count = 0;
+        if (!buildCascade(field.value("choices").toArray(), choices, 1, count) || choices.isEmpty())
+            return "Supply a choice tree with up to 300 labels and eight levels.";
+        display = CascadeChoices::encode(choices);
+    }
+    if (type == "calculation" && field.contains("formula")) {
+        QString f = field.value("formula").toString().trimmed();
+        f.replace(":", "\\colon").replace(";", "\\semicolon");
+        if (!f.isEmpty())
+            display += "formula:" + f + ";";
+    }
+    QString edit;
+    if (field.value("strict").toBool())
+        edit += "strict:1;";
+    if (field.value("required").toBool())
+        edit += "noEmpty:1;";
+
+    QRect layout;
+    if (field.contains("placement") && !readPosition(field.value("placement").toObject(), layout))
+        return "The field placement must fit the form grid.";
+    result = {name, types.value(type), display, edit, {}, layout};
+    return {};
+}
+
+Reply createCollection(const QSqlDatabase &db, const QJsonObject &args)
+{
+    const QString name = args.value("name").toString().trimmed();
+    const auto spec = args.value("fields").toArray();
+    if (name.isEmpty() || name.size() > 200 || spec.isEmpty() || spec.size() > 100)
+        return error("invalid_input", "Supply a collection name and one to 100 fields.");
+
+    QVector<MetadataEngine::FieldDefinition> fields;
+    QVector<QRect> placements;
+    QSet<int> automatic;
+    for (const auto &item : spec) {
+        MetadataEngine::FieldDefinition field{};
+        const auto reason = readField(item.toObject(), field);
+        if (!reason.isEmpty())
+            return error("invalid_field", reason);
+        if (field.layout.isValid()) {
+            if (overlaps(placements, field.layout))
+                return error("invalid_layout", "Field placements cannot overlap.");
+            placements.append(field.layout);
+        } else {
+            automatic.insert(fields.size());
+        }
+        fields.append(field);
+    }
+    int nextRow = 0;
+    for (int i = 0; i < fields.size(); ++i) {
+        if (!automatic.contains(i))
+            continue;
+        QRect slot(0, nextRow, 1, 1);
+        while (overlaps(placements, slot))
+            slot.moveTop(++nextRow);
+        if (slot.y() >= 1000)
+            return error("invalid_layout", "There is no space for the generated layout.");
+        placements.append(slot);
+        fields[i].layout = slot;
+        ++nextRow;
+    }
+    const int id = MetadataEngine::getInstance().createCollection(name, fields);
+    return id ? result(describe(readCollection(db, id)), id, true)
+              : error("storage_error", "Could not create the collection.");
+}
+
+Reply addField(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    if (collection.columns.size() >= 100)
+        return error("invalid_field", "The automation interface supports up to 100 fields per collection.");
+    MetadataEngine::FieldDefinition field{};
+    const auto reason = readField(args.value("field").toObject(), field);
+    if (!reason.isEmpty())
+        return error("invalid_field", reason);
+
+    const auto form = describe(collection).value("form").toObject();
+    const QString expectedRevision = args.value("revision").toString();
+    if (!expectedRevision.isEmpty() && form.value("revision").toString() != expectedRevision)
+        return error("conflict", "The form changed. Read it again before adding a field.");
+    if (field.layout.isValid()) {
+        for (const auto &item : form.value("placements").toArray()) {
+            QRect existing;
+            if (readPosition(item.toObject(), existing) && field.layout.intersects(existing))
+                return error("invalid_layout", "The new field would overlap an existing field.");
+        }
+    }
+    const int column = MetadataEngine::getInstance().createField(collection.id, field);
+    if (!column)
+        return error("storage_error", "Could not add the field.");
+    auto details = describe(readCollection(db, collection.id));
+    details.insert("added_field_id", MetadataEngine::getInstance().stableFieldId(collection.id, column));
+    return result(details, collection.id);
+}
+
+Reply renameCollection(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    const QString name = args.value("name").toString().trimmed();
+    if (name.isEmpty() || name.size() > 200)
+        return error("invalid_input", "Supply a collection name between 1 and 200 characters.");
+    QSqlQuery query(db);
+    query.prepare("UPDATE collections SET name=? WHERE _id=?");
+    query.addBindValue(name);
+    query.addBindValue(collection.id);
+    if (!query.exec())
+        return error("storage_error", "Could not rename the collection.");
+    return result(describe(readCollection(db, collection.id)), collection.id, true);
+}
+
+Reply deleteCollection(const Collection &collection)
+{
+    MetadataEngine::getInstance().deleteCollection(collection.id);
+    return result({{"deleted_collection_id", collection.id}}, 0, true);
+}
+
+Reply modifyField(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    const int fieldId = args.value("field_id").toInt();
+    if (!collection.columns.contains(fieldId))
+        return error("not_found", "The field does not exist.");
+    const QString expectedRevision = args.value("revision").toString();
+    if (!expectedRevision.isEmpty() && describe(collection).value("form").toObject().value("revision").toString() != expectedRevision)
+        return error("conflict", "The form changed. Read it again before modifying a field.");
+
+    auto &metadata = MetadataEngine::getInstance();
+    const int column = collection.columns.value(fieldId);
+    const Field type = metadata.getFieldType(column, collection.id);
+    QString name = args.contains("name") ? args.value("name").toString().trimmed()
+                                         : metadata.getFieldName(column, collection.id);
+    if (name.isEmpty() || name.size() > 200)
+        return error("invalid_field", "Field name must be between 1 and 200 characters.");
+
+    QString display = metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection.id);
+    QString edit = metadata.getFieldProperties(MetadataEngine::EditProperty, column, collection.id);
+    const QString trigger = metadata.getFieldProperties(MetadataEngine::TriggerProperty, column, collection.id);
+
+    if (args.contains("choices") && type == Field::ComboboxType) {
+        if (CascadeChoices::enabled(display)) {
+            QJsonArray choices;
+            int count = 0;
+            if (!buildCascade(args.value("choices").toArray(), choices, 1, count) || choices.isEmpty())
+                return error("invalid_field", "Supply a choice tree with up to 300 labels and eight levels.");
+            display = CascadeChoices::encode(choices);
+        } else {
+            QStringList choices;
+            for (const auto &item : args.value("choices").toArray()) {
+                QString label = item.toString().trimmed();
+                if (label.isEmpty())
+                    return error("invalid_field", "Pick list choices must be nonempty text.");
+                choices.append(label.replace(",", "\\comma").replace(":", "\\colon").replace(";", "\\semicolon")
+                                     .replace("\"", "\\doublequote").replace("'", "\\singlequote"));
+            }
+            if (choices.isEmpty() || choices.size() > 200)
+                return error("invalid_field", "A pick list needs one to 200 choices.");
+            display = "items:" + choices.join(',') + ";";
+        }
+    }
+
+    if (args.contains("strict") || args.contains("required")) {
+        const bool strictVal = args.contains("strict") ? args.value("strict").toBool()
+                                                       : FormWidgetValidator::isStrict(edit);
+        const bool requiredVal = args.contains("required") ? args.value("required").toBool()
+                                                           : (MetadataPropertiesParser(edit).getValue("noEmpty") == "1");
+        edit.clear();
+        if (strictVal)
+            edit += "strict:1;";
+        if (requiredVal)
+            edit += "noEmpty:1;";
+    }
+
+    metadata.modifyField(column, name, display, edit, trigger, collection.id);
+    return result(describe(readCollection(db, collection.id)), collection.id);
+}
+
+Reply deleteField(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    const int fieldId = args.value("field_id").toInt();
+    if (!collection.columns.contains(fieldId))
+        return error("not_found", "The field does not exist.");
+    const QString expectedRevision = args.value("revision").toString();
+    if (!expectedRevision.isEmpty() && describe(collection).value("form").toObject().value("revision").toString() != expectedRevision)
+        return error("conflict", "The form changed. Read it again before deleting a field.");
+
+    const int column = collection.columns.value(fieldId);
+    MetadataEngine::getInstance().deleteField(column, collection.id);
+    auto details = describe(readCollection(db, collection.id));
+    details.insert("deleted_field_id", fieldId);
+    return result(details, collection.id);
+}
+
+Reply changeForm(QSqlDatabase db, const Collection &collection, const QJsonObject &args, bool apply)
+{
+    const auto items = args.value("placements").toArray();
+    if (args.value("version").toInt() != 1 || items.size() != collection.columns.size())
+        return error("invalid_layout", "Supply a version 1 layout with one placement per field.");
+
+    QVector<QRect> placed;
+    QMap<int, QRect> updates;
+    for (const auto &item : items) {
+        const auto json = item.toObject();
+        const int field = json.value("field_id").toInt();
+        QRect rect;
+        if (!collection.columns.contains(field) || updates.contains(field)
+                || !readPosition(json, rect) || overlaps(placed, rect))
+            return error("invalid_layout", "Each field must appear once with a valid, non-overlapping placement.");
+        placed.append(rect);
+        updates.insert(field, rect);
+    }
+    if (!apply)
+        return result({{"version", 1}, {"placements", items}, {"valid", true}});
+    Transaction transaction(db);
+    if (!transaction.started())
+        return error("storage_error", "Could not start saving the form.");
+    const auto current = describe(collection).value("form").toObject();
+    const QString expectedRevision = args.value("revision").toString();
+    if (!expectedRevision.isEmpty() && current.value("revision").toString() != expectedRevision)
+        return error("conflict", "The form changed. Read it again before applying a layout.");
+
+    QSqlQuery query(db);
+    query.prepare(QString("UPDATE %1 SET value=? WHERE key=?").arg(collection.metadata));
+    for (auto it = updates.cbegin(); it != updates.cend(); ++it) {
+        const auto rect = it.value();
+        const QString prefix = QString("col%1_").arg(collection.columns.value(it.key()));
+        for (bool coordinates : {true, false}) {
+            query.bindValue(0, coordinates ? QString("%1;%2").arg(rect.x()).arg(rect.y())
+                                           : QString("%1;%2").arg(rect.width()).arg(rect.height()));
+            query.bindValue(1, prefix + (coordinates ? "pos" : "size"));
+            if (!query.exec() || query.numRowsAffected() != 1)
+                return error("storage_error", "Could not save the form placement.");
+        }
+    }
+    if (!transaction.commit())
+        return error("storage_error", "Could not save the form.");
+    return result(describe(collection).value("form").toObject(), collection.id);
+}
+
+QJsonObject readRecord(const Collection &collection, const QSqlQuery &row)
+{
+    QJsonObject values;
+    for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it)
+        values.insert(QString::number(it.key()), row.isNull(it.value()) ? QJsonValue(QJsonValue::Null)
+                                                                         : QJsonValue::fromVariant(row.value(it.value())));
+    return {{"id", row.value(0).toInt()}, {"values", values}, {"revision", revision(values)}};
+}
+
+Reply records(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    const int offset = qMax(0, args.value("offset").toInt());
+    const int limit = qBound(1, args.value("limit").toInt(50), 100);
+    QSqlQuery rows(db);
+    rows.prepare(QString("SELECT * FROM %1 ORDER BY _id LIMIT ? OFFSET ?").arg(collection.table));
+    rows.addBindValue(limit);
+    rows.addBindValue(offset);
+    if (!rows.exec())
+        return error("storage_error", "Could not read the records.");
+    QJsonArray records;
+    while (rows.next())
+        records.append(readRecord(collection, rows));
+    return result({{"records", records}, {"offset", offset}, {"limit", limit}});
+}
+
+Reply writeRecord(QSqlDatabase db, const Collection &collection, const QJsonObject &args, bool update)
+{
+    const int id = args.value("record_id").toInt();
+    if (!args.value("values").isObject())
+        return error("invalid_input", "Provide a values object keyed by field ID.");
+    const auto values = args.value("values").toObject();
+    if (values.isEmpty() && update)
+        return error("invalid_input", "Provide at least one value to update.");
+
+    auto &metadata = MetadataEngine::getInstance();
+    QStringList columns, assignments, placeholders;
+    QVariantList parameters;
+    for (auto it = values.begin(); it != values.end(); ++it) {
+        const int field = it.key().toInt();
+        if (!collection.columns.contains(field) || QString::number(field) != it.key() ||
+                it->isObject() || it->isArray())
+            return error("invalid_field", "The values object contains an unknown field or unsupported value.");
+    }
+    const auto timestamp = QDateTime::currentDateTime().toString(Qt::ISODateWithMs);
+    for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it) {
+        const int column = it.value();
+        const auto type = metadata.getFieldType(column, collection.id);
+        const auto key = QString::number(it.key());
+        const bool supplied = values.contains(key);
+        const bool generated = type == Field::ModDateType || (type == Field::CreationDateType && !update);
+        const bool protectedField = type == Field::CreationDateType || type == Field::ModDateType ||
+                type == Field::ImageType || type == Field::FilesType;
+        if (supplied && protectedField)
+            return error("read_only_field", "The API cannot write timestamps or attachments directly.");
+        if (!supplied && !generated && update)
+            continue;
+
+        QVariant value;
+        if (generated) {
+            value = timestamp;
+        } else {
+            const auto edit = metadata.getFieldProperties(MetadataEngine::EditProperty, column, collection.id);
+            const auto display = metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection.id);
+            value = values.value(key).toVariant();
+            QString reason = FormWidgetValidator::strictError(type, value, edit, display);
+            if (reason.isEmpty() && value.toString().trimmed().isEmpty() &&
+                    MetadataPropertiesParser(edit).getValue("noEmpty") == "1")
+                reason = "Enter a value.";
+            if (!reason.isEmpty())
+                return error("invalid_value", metadata.getFieldName(column, collection.id) + " — " + reason);
+        }
+        if (!supplied && !generated)
+            continue;
+        const auto identifier = QString("\"%1\"").arg(column);
+        columns.append(identifier);
+        assignments.append(identifier + "=?");
+        placeholders.append("?");
+        parameters.append(value);
+    }
+
+    Transaction transaction(db);
+    if (!transaction.started())
+        return error("storage_error", "Could not start saving the record.");
+    const auto select = QString("SELECT * FROM %1 WHERE _id=?").arg(collection.table);
+    QSqlQuery query(db);
+    if (update) {
+        query.prepare(select);
+        query.addBindValue(id);
+        if (!query.exec() || !query.next())
+            return error("not_found", "The record does not exist.");
+        const QString expectedRevision = args.value("revision").toString();
+        if (!expectedRevision.isEmpty() && readRecord(collection, query).value("revision").toString() != expectedRevision)
+            return error("conflict", "The record changed. Read it again before updating.");
+        query.finish();
+    }
+    const QString sql = update ? QString("UPDATE %1 SET %2 WHERE _id=?").arg(collection.table, assignments.join(','))
+                        : columns.isEmpty() ? QString("INSERT INTO %1 DEFAULT VALUES").arg(collection.table)
+                        : QString("INSERT INTO %1 (%2) VALUES (%3)").arg(collection.table, columns.join(','), placeholders.join(','));
+    query.prepare(sql);
+    for (const auto &parameter : parameters)
+        query.addBindValue(parameter);
+    if (update)
+        query.addBindValue(id);
+    if (!query.exec())
+        return error("storage_error", "Could not save the record.");
+    const int savedId = update ? id : query.lastInsertId().toInt();
+    query.prepare(select);
+    query.addBindValue(savedId);
+    if (!query.exec() || !query.next())
+        return error("storage_error", "Could not read the saved record.");
+    const auto saved = readRecord(collection, query);
+    query.finish();
+    if (!transaction.commit())
+        return error("storage_error", "Could not commit the record.");
+    return result(saved, collection.id);
+}
+
+Reply deleteRecord(QSqlDatabase db, const Collection &collection, const QJsonObject &args)
+{
+    const int id = args.value("record_id").toInt();
+    if (id <= 0)
+        return error("invalid_input", "Provide a valid record_id.");
+    QSqlQuery query(db);
+    query.prepare(QString("DELETE FROM %1 WHERE _id=?").arg(collection.table));
+    query.addBindValue(id);
+    if (!query.exec())
+        return error("storage_error", "Could not delete the record.");
+    if (query.numRowsAffected() == 0)
+        return error("not_found", "The record does not exist.");
+    return result({{"deleted_record_id", id}}, collection.id);
+}
+
+Reply searchRecords(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    const QString text = args.value("query").toString();
+    const int offset = qMax(0, args.value("offset").toInt());
+    const int limit = qBound(1, args.value("limit").toInt(50), 200);
+    const QString filter = StandardModel::searchFilter(collection.id, text);
+    QSqlQuery rows(db);
+    const QString where = filter.isEmpty() ? QString() : QString(" WHERE (%1)").arg(filter);
+    rows.prepare(QString("SELECT * FROM %1%2 ORDER BY _id LIMIT ? OFFSET ?").arg(collection.table, where));
+    rows.addBindValue(limit);
+    rows.addBindValue(offset);
+    if (!rows.exec())
+        return error("storage_error", "Could not search the records.");
+    QJsonArray items;
+    while (rows.next())
+        items.append(readRecord(collection, rows));
+    return result({{"records", items}, {"offset", offset}, {"limit", limit}, {"query", text}});
+}
+
+Reply attachFiles(QSqlDatabase db, const Collection &collection, const QJsonObject &args)
+{
+    const int recordId = args.value("record_id").toInt();
+    const int fieldId = args.value("field_id").toInt();
+    const auto paths = args.value("paths").toArray();
+    const bool replace = args.value("replace").toBool(false);
+    if (recordId <= 0 || !collection.columns.contains(fieldId) || paths.isEmpty())
+        return error("invalid_input", "Provide record_id, field_id, and one or more local file paths.");
+
+    auto &metadata = MetadataEngine::getInstance();
+    const int column = collection.columns.value(fieldId);
+    const Field type = metadata.getFieldType(column, collection.id);
+    if (type != Field::ImageType && type != Field::FilesType)
+        return error("invalid_field", "Target field must be an image, gallery, files, audio, or video field.");
+    if (type == Field::ImageType && paths.size() > 1)
+        return error("invalid_input", "Single image fields accept one file path.");
+
+    QSqlQuery query(db);
+    const auto select = QString("SELECT * FROM %1 WHERE _id=?").arg(collection.table);
+    query.prepare(select);
+    query.addBindValue(recordId);
+    if (!query.exec() || !query.next())
+        return error("not_found", "The record does not exist.");
+    const QString existing = query.value(column).toString();
+    query.finish();
+
+    FileManager files;
+    const QString destDir = files.getFilesDirectory();
+    QStringList addedIds;
+    for (const auto &entry : paths) {
+        const QFileInfo info(entry.toString());
+        if (!info.exists() || !info.isFile())
+            return error("not_found", "File not found: " + entry.toString());
+        const QString hashName = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const QString destPath = destDir + hashName;
+        if (!QFile::copy(info.absoluteFilePath(), destPath))
+            return error("storage_error", "Could not copy file: " + info.fileName());
+        const int fileId = metadata.addContentFile(info.fileName(), hashName, info.absolutePath());
+        if (fileId <= 0) {
+            QFile::remove(destPath);
+            return error("storage_error", "Could not register file metadata.");
+        }
+        addedIds.append(QString::number(fileId));
+    }
+
+    QVariant newValue;
+    if (type == Field::ImageType) {
+        newValue = addedIds.first().toInt();
+    } else {
+        QStringList combined = replace ? QStringList() : existing.split(',', QString::SkipEmptyParts);
+        combined.append(addedIds);
+        newValue = combined.join(',');
+    }
+
+    query.prepare(QString("UPDATE %1 SET \"%2\"=? WHERE _id=?").arg(collection.table).arg(column));
+    query.addBindValue(newValue);
+    query.addBindValue(recordId);
+    if (!query.exec())
+        return error("storage_error", "Could not update the record with attached files.");
+
+    query.prepare(select);
+    query.addBindValue(recordId);
+    if (!query.exec() || !query.next())
+        return error("storage_error", "Could not read the updated record.");
+    auto saved = readRecord(collection, query);
+    QJsonArray ids;
+    for (const auto &idStr : addedIds)
+        ids.append(idStr.toInt());
+    saved.insert("attached_file_ids", ids);
+    return result(saved, collection.id);
+}
+
+Reply exportCsv(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
+{
+    const QString outputPath = args.value("output_path").toString().trimmed();
+    if (outputPath.isEmpty())
+        return error("invalid_input", "Provide output_path for the CSV file.");
+    QFile file(outputPath);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+        return error("storage_error", "Could not open output_path for writing.");
+
+    auto csvEscape = [](QString cell) {
+        if (cell.contains(',') || cell.contains('"') || cell.contains('\n') || cell.contains('\r')) {
+            cell.replace('"', "\"\"");
+            return '"' + cell + '"';
+        }
+        return cell;
+    };
+
+    auto &metadata = MetadataEngine::getInstance();
+    QTextStream out(&file);
+    out.setCodec("UTF-8");
+    QStringList headers;
+    QList<int> columns;
+    for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it) {
+        headers.append(csvEscape(metadata.getFieldName(it.value(), collection.id)));
+        columns.append(it.value());
+    }
+    out << headers.join(',') << '\n';
+
+    QSqlQuery rows(db);
+    if (!rows.exec(QString("SELECT * FROM %1 ORDER BY _id").arg(collection.table)))
+        return error("storage_error", "Could not read records for CSV export.");
+    int count = 0;
+    while (rows.next()) {
+        QStringList line;
+        for (int col : columns)
+            line.append(csvEscape(rows.value(col).toString()));
+        out << line.join(',') << '\n';
+        ++count;
+    }
+    return result({{"output_path", QFileInfo(file).absoluteFilePath()}, {"rows_exported", count}});
+}
+
+Reply querySql(QSqlDatabase db, const QJsonObject &args)
+{
+    const QString sql = args.value("sql").toString().trimmed();
+    if (sql.isEmpty())
+        return error("invalid_input", "Provide a SQL statement.");
+    QSqlQuery query(db);
+    if (!query.exec(sql))
+        return error("sql_error", query.lastError().text());
+    if (query.isSelect()) {
+        const QSqlRecord rec = query.record();
+        QJsonArray columns;
+        for (int i = 0; i < rec.count(); ++i)
+            columns.append(rec.fieldName(i));
+        QJsonArray rows;
+        int limit = qBound(1, args.value("limit").toInt(500), 5000);
+        while (rows.size() < limit && query.next()) {
+            QJsonArray row;
+            for (int i = 0; i < rec.count(); ++i)
+                row.append(query.isNull(i) ? QJsonValue(QJsonValue::Null)
+                                           : QJsonValue::fromVariant(query.value(i)));
+            rows.append(row);
+        }
+        return result({{"columns", columns}, {"rows", rows}});
+    }
+    return result({{"rows_affected", query.numRowsAffected()}}, 0, true);
+}
+
+} // namespace
+
+WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
+{
+    if (request.value("version").toInt() != 1 || !request.value("params").isObject())
+        return error("invalid_request", "Supply version 1 and a params object.");
+    const QString method = request.value("method").toString();
+    const auto args = request.value("params").toObject();
+    auto db = DatabaseManager::getInstance().getDatabase();
+    if (!db.isOpen())
+        return error("storage_error", "The workspace is unavailable.");
+
+    if (method == "list_collections") {
+        QSqlQuery query(db);
+        if (!query.exec("SELECT _id, name FROM collections WHERE type=1 ORDER BY c_order, _id"))
+            return error("storage_error", "Could not read the collections.");
+        QJsonArray items;
+        while (query.next())
+            items.append(QJsonObject{{"id", query.value(0).toInt()}, {"name", query.value(1).toString()}});
+        return result({{"collections", items}});
+    }
+    if (method == "create_collection")
+        return createCollection(db, args);
+    if (method == "query_sql")
+        return querySql(db, args);
+
+    const auto collection = readCollection(db, args.value("collection_id").toInt());
+    if (!collection.id)
+        return error("not_found", "The collection does not exist.");
+    if (method == "describe_collection")
+        return result(describe(collection));
+    if (method == "rename_collection")
+        return renameCollection(db, collection, args);
+    if (method == "delete_collection")
+        return deleteCollection(collection);
+    if (method == "add_field")
+        return addField(db, collection, args);
+    if (method == "modify_field")
+        return modifyField(db, collection, args);
+    if (method == "delete_field")
+        return deleteField(db, collection, args);
+    if (method == "get_form")
+        return result(describe(collection).value("form").toObject());
+    if (method == "preview_form" || method == "apply_form")
+        return changeForm(db, collection, args, method == "apply_form");
+    if (method == "list_records")
+        return records(db, collection, args);
+    if (method == "search_records")
+        return searchRecords(db, collection, args);
+    if (method == "insert_record" || method == "update_record")
+        return writeRecord(db, collection, args, method == "update_record");
+    if (method == "delete_record")
+        return deleteRecord(db, collection, args);
+    if (method == "attach_files")
+        return attachFiles(db, collection, args);
+    if (method == "export_csv")
+        return exportCsv(db, collection, args);
+    return error("unknown_method", "The requested operation does not exist.");
+}

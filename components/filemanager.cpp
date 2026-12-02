@@ -8,17 +8,17 @@
 
 #include "filemanager.h"
 #include "../components/metadataengine.h"
-#include "../components/sync_framework/syncsession.h"
-#include "../components/settingsmanager.h"
 #include "../components/databasemanager.h"
 
 #include <QtCore/QStringList>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
+#include <QImageReader>
+#include <QPixmapCache>
+#include <QUuid>
 #include <QtCore/QThread>
 #include <QtWidgets/QMessageBox>
 #include <QtCore/QDateTime>
-#include <QtCore/QCryptographicHash>
 #include <QtGui/QDesktopServices>
 #include <QtCore/QUrl>
 #include <QtSql/QSqlQuery>
@@ -107,7 +107,6 @@ FileManager::FileManager(QObject *parent) :
     }
 
     m_metadataEngine = &MetadataEngine::getInstance();
-    m_settingsManager = new SettingsManager;
 }
 
 FileManager::~FileManager()
@@ -116,18 +115,6 @@ FileManager::~FileManager()
 
     if (m_fileOpThread)
         delete m_fileOpThread;
-
-    if (m_settingsManager)
-        delete m_settingsManager;
-}
-
-bool FileManager::localFileChangesToSync()
-{
-    bool b = !fileListToDownload().isEmpty();
-    b = b || (!fileListToRemove().isEmpty());
-    b = b || (!fileListToUpload().isEmpty());
-
-    return b;
 }
 
 QString FileManager::getFilesDirectory()
@@ -135,53 +122,75 @@ QString FileManager::getFilesDirectory()
     return m_fileDirPath;
 }
 
-QStringList FileManager::fileListToDownload()
+QPixmap FileManager::imagePreview(const QString &filePath, const QSize &maximum)
 {
-    QStringList downloadFileList;
-    QStringList localFileList = getAllLocalFiles();
-    QStringList databaseFileList =
-            m_metadataEngine->getAllContentFiles().values();
+    const QFileInfo file(filePath);
+    const QString cacheKey = QString("rowseed-image-%1-%2-%3-%4")
+            .arg(filePath).arg(file.lastModified().toMSecsSinceEpoch()).arg(maximum.width()).arg(maximum.height());
+    QPixmap pixmap;
+    if (QPixmapCache::find(cacheKey, &pixmap))
+        return pixmap;
 
-    foreach (QString s, databaseFileList) {
-        if (!localFileList.contains(s))
-            downloadFileList.append(s);
+    QImageReader reader(filePath);
+    reader.setAutoTransform(true);
+    const QSize size = reader.size();
+    if (size.isValid())
+        reader.setScaledSize(size.scaled(maximum, Qt::KeepAspectRatio));
+    const QImage image = reader.read();
+    if (!image.isNull()) {
+        pixmap = QPixmap::fromImage(image.scaled(maximum, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        QPixmapCache::insert(cacheKey, pixmap);
     }
-
-    return downloadFileList;
+    return pixmap;
 }
 
-QStringList FileManager::fullFileList()
+QString FileManager::imageFilter()
 {
-    QHash<int,QString> map = m_metadataEngine->getAllContentFiles();
-    return map.values();
+    QStringList patterns;
+    for (const auto &format : QImageReader::supportedImageFormats())
+        patterns.append("*." + QString::fromLatin1(format));
+    return tr("Images (%1)").arg(patterns.join(' '));
 }
 
-QStringList FileManager::fileListToUpload()
+int FileManager::copyLocalAttachment(int fileId)
 {
-    QStringList uploadList = m_settingsManager->restoreToUploadList();
-    QHash<QString,QDateTime> watchList = m_settingsManager->restoreToWatchList();
+    QString name, stored, original;
+    QDateTime added;
+    if (!m_metadataEngine->getContentFile(fileId, name, stored, added, original))
+        return 0;
 
-    //check watched files for modifications, if yes, add to upload list
-    QHash<QString, QDateTime>::const_iterator i = watchList.constBegin();
-    while (i != watchList.constEnd()) {
-        QFileInfo info(m_fileDirPath + i.key());
-        if (info.lastModified() != i.value()) {
-            if (!uploadList.contains(i.key()))
-                uploadList.append(i.key());
-        }
-        ++i;
-    }
+    const QString suffix = QFileInfo(stored).suffix();
+    QString duplicate = QUuid::createUuid().toString(QUuid::Id128);
+    if (!suffix.isEmpty())
+        duplicate += "." + suffix;
+    const QString path = m_fileDirPath + duplicate;
+    if (!QFile::copy(m_fileDirPath + stored, path))
+        return 0;
 
-    m_settingsManager->saveToUploadList(uploadList);
-    watchList.clear();
-    m_settingsManager->saveToWatchList(watchList);
+    QSqlQuery query(DatabaseManager::getInstance().getDatabase());
+    query.prepare("INSERT INTO files (name, hash_name, date_added, original_dir_path) VALUES (?, ?, ?, ?)");
+    query.addBindValue(name);
+    query.addBindValue(duplicate);
+    query.addBindValue(added);
+    query.addBindValue(original);
+    if (query.exec())
+        return query.lastInsertId().toInt();
 
-    return uploadList;
+    QFile::remove(path);
+    return 0;
 }
 
-QStringList FileManager::fileListToRemove()
+void FileManager::discardLocalAttachment(int fileId)
 {
-    return m_settingsManager->restoreToDeleteList();
+    QString name, stored, original;
+    QDateTime added;
+    if (!m_metadataEngine->getContentFile(fileId, name, stored, added, original) ||
+            !QFile::remove(m_fileDirPath + stored))
+        return;
+    QSqlQuery query(DatabaseManager::getInstance().getDatabase());
+    query.prepare("DELETE FROM files WHERE _id=?");
+    query.addBindValue(fileId);
+    query.exec();
 }
 
 QStringList FileManager::unneededLocalFileList()
@@ -268,45 +277,16 @@ QStringList FileManager::orphanDatabaseFileList()
     return orphans;
 }
 
-void FileManager::removeFileFromUploadList(const QString &file)
-{
-    QStringList list = fileListToUpload();
-    list.removeOne(file);
-    m_settingsManager->saveToUploadList(list);
-}
-
-void FileManager::removeFileFromRemoveList(const QString &file)
-{
-    QStringList list = fileListToRemove();
-    list.removeOne(file);
-    m_settingsManager->saveToDeleteList(list);
-}
-
-void FileManager::clearAllLists()
-{
-    m_settingsManager->saveToDeleteList(QStringList());
-    m_settingsManager->saveToUploadList(QStringList());
-    m_settingsManager->saveToWatchList(QHash<QString,QDateTime>());
-}
-
 void FileManager::startAddFile(const QString &file)
 {
     //create file op thread
     m_fileOpThread = new QThread;
     FileTask *fileTask = new FileTask(m_fileDirPath); //parent is null because moved later to thread
 
-    //create dest file name
-    QByteArray dateArray = QDateTime::currentDateTime().toString().toUtf8();
-    QByteArray nameArray = file.toUtf8();
-    QByteArray hash = QCryptographicHash::hash(dateArray.append(nameArray),
-                                               QCryptographicHash::Md5);
-    QFileInfo i(file);
-    QString suffix = i.suffix();
-    QString extension;
+    QString dest = QUuid::createUuid().toString(QUuid::Id128);
+    const QString suffix = QFileInfo(file).suffix();
     if (!suffix.isEmpty())
-        extension = QString(".").append(suffix);
-    QString dest(hash.toHex());
-    dest.append(extension);
+        dest += "." + suffix;
 
     fileTask->configureTask(file, dest, FileTask::CopyOp);
 
@@ -335,12 +315,6 @@ void FileManager::openContentFile(const QString &file)
 {
     QFileInfo f(m_fileDirPath + file);
     QDesktopServices::openUrl(QUrl::fromLocalFile(f.absoluteFilePath()));
-
-    //if sync is enabled, add to a list of files that should be watched for
-    //changes on next sync
-    if (SyncSession::IS_ENABLED) {
-        addFileToWatchList(file);
-    }
 }
 
 void FileManager::removeAllFiles()
@@ -361,20 +335,6 @@ QStringList FileManager::getAllLocalFiles()
 
 void FileManager::removeFileMetadata(const int fileId)
 {
-    QString hashName, fileName, origDirPath;
-    QDateTime dateTime;
-
-    m_metadataEngine->getContentFile(fileId,
-                                     fileName,
-                                     hashName,
-                                     dateTime,
-                                     origDirPath);
-
-    if (SyncSession::IS_ENABLED) {
-        addFileToDeleteList(hashName);
-        removeFileFromUploadList(hashName);
-    }
-
     m_metadataEngine->removeContentFile(fileId);
 }
 
@@ -423,19 +383,12 @@ void FileManager::fileOperationFinishedSlot(const QString &srcFileName,
 
         m_metadataEngine->addContentFile(fileName, destFileName,
                                          info.absoluteDir().absolutePath());
-        if (SyncSession::IS_ENABLED) {
-            addFileToUploadList(destFileName);
-        }
         emit addFileCompletedSignal(destFileName);
     }
         break;
     case FileTask::RemoveOp:
         m_metadataEngine->removeContentFile(
                     m_metadataEngine->getContentFileId(srcFileName));
-        if (SyncSession::IS_ENABLED) {
-            addFileToDeleteList(srcFileName);
-            removeFileFromUploadList(srcFileName);
-        }
         emit removeFileCompletedSignal(srcFileName);
         break;
     }
@@ -473,42 +426,4 @@ void FileManager::createFileThreadConnections(QThread *thread,
             this, SLOT(fileOperationErrorSlot(QString)));
     connect(fileTask, SIGNAL(finishedSignal(QString,QString,int)),
             this, SLOT(fileOperationFinishedSlot(QString,QString,int)));
-}
-
-void FileManager::addFileToUploadList(const QString &file)
-{
-    QStringList list = fileListToUpload();
-    if (!list.contains(file)) {
-        list.append(file);
-        m_settingsManager->saveToUploadList(list);
-    }
-
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-}
-
-void FileManager::addFileToDeleteList(const QString &file)
-{
-    QStringList toUploadList = fileListToUpload();
-    if (!toUploadList.contains(file)) { //check and avoid if file has yet to be uploaded
-        QStringList list = fileListToRemove();
-        if (!list.contains(file)) {
-            list.append(file);
-            m_settingsManager->saveToDeleteList(list);
-        }
-    }
-
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
-}
-
-void FileManager::addFileToWatchList(const QString &file)
-{
-    QFileInfo info(m_fileDirPath + file);
-    QHash<QString,QDateTime> map = m_settingsManager->restoreToWatchList();
-    map.insert(file, info.lastModified());
-    m_settingsManager->saveToWatchList(map);
-
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
 }

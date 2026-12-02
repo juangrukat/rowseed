@@ -19,11 +19,6 @@
     <height>0</height>
    </size>
   </property>
-  <property name="font">
-   <font>
-    <family>Ubuntu</family>
-   </font>
-  </property>
   <property name="windowTitle">
    <string>Preferences</string>
   </property>
@@ -69,15 +64,6 @@
         <property name="icon">
          <iconset resource="../resources/resources.qrc">
           <normaloff>:/images/icons/settings_appearance.png</normaloff>:/images/icons/settings_appearance.png</iconset>
-        </property>
-       </item>
-       <item>
-        <property name="text">
-         <string>Cloud Sync</string>
-        </property>
-        <property name="icon">
-         <iconset resource="../resources/resources.qrc">
-          <normaloff>:/images/icons/sync.png</normaloff>:/images/icons/sync.png</iconset>
         </property>
        </item>
        <item>
@@ -170,7 +156,7 @@
             <string>Database Directory</string>
            </property>
            <layout class="QGridLayout" name="gridLayout_3">
-            <item row="0" column="0" colspan="3">
+            <item row="0" column="0" colspan="4">
              <widget class="QLineEdit" name="dbPathLineEdit">
               <property name="readOnly">
                <bool>true</bool>
@@ -194,13 +180,20 @@
              </spacer>
             </item>
             <item row="1" column="1">
+             <widget class="QPushButton" name="revealDbPathButton">
+              <property name="text">
+               <string>Reveal in Finder</string>
+              </property>
+             </widget>
+            </item>
+            <item row="1" column="2">
              <widget class="QPushButton" name="browseDbPathButton">
               <property name="text">
                <string>&amp;Browse...</string>
               </property>
              </widget>
             </item>
-            <item row="1" column="2">
+            <item row="1" column="3">
              <widget class="QPushButton" name="resetDbPathButton">
               <property name="text">
                <string>&amp;Restore default</string>
@@ -235,6 +228,44 @@
            <property name="text">
             <string>Appearance</string>
            </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QGroupBox" name="themeGroupBox">
+           <property name="title">
+            <string>Application</string>
+           </property>
+           <layout class="QGridLayout" name="themeGridLayout">
+            <item row="0" column="0">
+             <widget class="QLabel" name="themeLabel">
+              <property name="text">
+               <string>Color theme:</string>
+              </property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QComboBox" name="themeComboBox">
+              <property name="currentIndex">
+               <number>0</number>
+              </property>
+              <item>
+               <property name="text">
+                <string>System</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>Light</string>
+               </property>
+              </item>
+              <item>
+               <property name="text">
+                <string>Dark</string>
+               </property>
+              </item>
+             </widget>
+            </item>
+           </layout>
           </widget>
          </item>
          <item>
@@ -437,117 +468,6 @@
             <size>
              <width>20</width>
              <height>149</height>
-            </size>
-           </property>
-          </spacer>
-         </item>
-        </layout>
-       </widget>
-       <widget class="QWidget" name="cloud">
-        <layout class="QVBoxLayout" name="verticalLayout_4">
-         <item>
-          <widget class="QLabel" name="label_3">
-           <property name="styleSheet">
-            <string notr="true">font-size: 16px;</string>
-           </property>
-           <property name="text">
-            <string>Cloud Synchronization</string>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <layout class="QHBoxLayout" name="horizontalLayout_4">
-           <item>
-            <widget class="QLabel" name="label_4">
-             <property name="text">
-              <string>Status:</string>
-             </property>
-            </widget>
-           </item>
-           <item>
-            <widget class="QComboBox" name="cloudStatusComboBox">
-             <item>
-              <property name="text">
-               <string>Disabled</string>
-              </property>
-             </item>
-             <item>
-              <property name="text">
-               <string>Enabled</string>
-              </property>
-             </item>
-            </widget>
-           </item>
-           <item>
-            <spacer name="horizontalSpacer_3">
-             <property name="orientation">
-              <enum>Qt::Horizontal</enum>
-             </property>
-             <property name="sizeHint" stdset="0">
-              <size>
-               <width>40</width>
-               <height>20</height>
-              </size>
-             </property>
-            </spacer>
-           </item>
-          </layout>
-         </item>
-         <item>
-          <widget class="QGroupBox" name="groupBox_3">
-           <property name="title">
-            <string>Tools</string>
-           </property>
-           <layout class="QVBoxLayout" name="verticalLayout_7">
-            <item>
-             <layout class="QHBoxLayout" name="horizontalLayout_6">
-              <item>
-               <widget class="QLabel" name="label_7">
-                <property name="text">
-                 <string>&lt;b&gt;Cloud Unlink&lt;/b&gt;:&lt;br&gt;Unlink this client from cloud service</string>
-                </property>
-                <property name="wordWrap">
-                 <bool>true</bool>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <widget class="QPushButton" name="cloudUnlinkButton">
-                <property name="text">
-                 <string>Unlink</string>
-                </property>
-                <property name="autoDefault">
-                 <bool>false</bool>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <spacer name="horizontalSpacer_5">
-                <property name="orientation">
-                 <enum>Qt::Horizontal</enum>
-                </property>
-                <property name="sizeHint" stdset="0">
-                 <size>
-                  <width>40</width>
-                  <height>20</height>
-                 </size>
-                </property>
-               </spacer>
-              </item>
-             </layout>
-            </item>
-           </layout>
-          </widget>
-         </item>
-         <item>
-          <spacer name="verticalSpacer_2">
-           <property name="orientation">
-            <enum>Qt::Vertical</enum>
-           </property>
-           <property name="sizeHint" stdset="0">
-            <size>
-             <width>20</width>
-             <height>163</height>
             </size>
            </property>
           </spacer>

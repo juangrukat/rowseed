@@ -45,7 +45,7 @@ DateFieldWizard::DateFieldWizard(const QString &fieldName,
     connect(ui->backButton, SIGNAL(clicked()),
             this, SIGNAL(backSignal()));
     connect(ui->finishButton, SIGNAL(clicked()),
-            this, SLOT(finishButtonClicked()));
+            this, SIGNAL(finishSignal()));
 
     ui->finishButton->setFocus();
 }
@@ -116,7 +116,7 @@ void DateFieldWizard::loadField(const int fieldId, const int collectionId)
 // Private slots
 //-----------------------------------------------------------------------------
 
-void DateFieldWizard::finishButtonClicked()
+bool DateFieldWizard::applyFieldChanges()
 {
     //if editing, update alarms
     if (this->m_currentEditMode == AbstractFieldWizard::ModifyEditMode) {
@@ -135,5 +135,5 @@ void DateFieldWizard::finishButtonClicked()
         }
     }
 
-    emit finishSignal();
+    return true;
 }

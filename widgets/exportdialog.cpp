@@ -12,6 +12,7 @@
 #include "../components/metadataengine.h"
 #include "../components/databasemanager.h"
 #include "../utils/metadatapropertiesparser.h"
+#include "../utils/cascadechoices.h"
 
 #include <QtSql/QSqlQuery>
 #include <QtWidgets/QFileDialog>
@@ -483,6 +484,8 @@ QString ExportDialog::comboboxTypeItemText(const QVariant &data, int fieldId)
     QString metadata =
             m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty,
                                                  fieldId);
+    if (CascadeChoices::enabled(metadata))
+        return CascadeChoices::paths(CascadeChoices::tree(metadata)).value(data.toString());
     MetadataPropertiesParser parser(metadata);
     if (metadata.size() > 0) {
         QString v;
@@ -499,7 +502,7 @@ QString ExportDialog::comboboxTypeItemText(const QVariant &data, int fieldId)
             if (!ok) itemId = -1;
         }
 
-        if ((itemId != -1) && (itemId < items.size()))
+        if (itemId >= 0 && itemId < items.size())
             itemString = items.at(itemId);
 
         //replace some escape codes

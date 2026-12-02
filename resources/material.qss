@@ -1,0 +1,337 @@
+QMainWindow, QDialog {
+    background: palette(window);
+    color: palette(window-text);
+}
+
+QStatusBar {
+    border-top: 1px solid palette(midlight);
+    padding: 3px 12px;
+}
+
+QToolBar#mainToolBar, QFrame#recordToolbar {
+    background: palette(window);
+    border: none;
+    border-bottom: 1px solid palette(midlight);
+}
+
+QToolBar#mainToolBar {
+    padding: 6px 10px;
+    spacing: 4px;
+}
+
+QToolBar#mainToolBar QToolButton, QFrame#recordToolbar QToolButton {
+    background: transparent;
+    color: palette(button-text);
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 5px;
+}
+
+QToolBar#mainToolBar QToolButton:hover, QFrame#recordToolbar QToolButton:hover,
+QPushButton:hover {
+    background: palette(midlight);
+}
+
+QToolBar#mainToolBar QToolButton:checked, QFrame#recordToolbar QPushButton:checked,
+QPushButton:default {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
+
+QFrame#recordToolbar QPushButton {
+    min-width: 62px;
+    padding: 5px 10px;
+    border: 1px solid palette(mid);
+    border-radius: 0px;
+}
+
+QFrame#recordToolbar QPushButton#viewModeActionLeft {
+    border-top-left-radius: 8px;
+    border-bottom-left-radius: 8px;
+    border-right: none;
+}
+
+QFrame#recordToolbar QPushButton#viewModeActionMiddle {
+    border-radius: 0px;
+    border-right: none;
+}
+
+QFrame#recordToolbar QPushButton#viewModeActionRight {
+    border-top-right-radius: 8px;
+    border-bottom-right-radius: 8px;
+}
+
+QListView#recordListSidebar {
+    background: palette(alternate-base);
+    border: none;
+    border-right: 1px solid palette(midlight);
+    padding: 4px;
+}
+
+QListView#recordListSidebar::item {
+    padding: 6px 8px;
+    border-radius: 6px;
+    margin: 1px 0;
+}
+
+QListView#recordListSidebar::item:hover {
+    background: palette(midlight);
+}
+
+QListView#recordListSidebar::item:selected {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
+
+QPushButton {
+    background: palette(button);
+    color: palette(button-text);
+    border: 1px solid palette(mid);
+    border-radius: 8px;
+    padding: 5px 12px;
+}
+
+QPushButton:disabled, QToolButton:disabled {
+    color: palette(mid);
+}
+
+QPushButton:focus, QToolButton:focus,
+QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus,
+QTextEdit:focus, QListWidget:focus, QTableView:focus {
+    border: 1px solid palette(link);
+}
+
+QLineEdit, QComboBox, QAbstractSpinBox {
+    background: palette(base);
+    color: palette(text);
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    padding: 3px 6px;
+}
+
+QDockWidget#collectionDock::title {
+    background: palette(alternate-base);
+    color: palette(window-text);
+    text-align: left;
+    padding: 10px 12px 5px;
+}
+
+QListView#collectionNavigation {
+    background: palette(alternate-base);
+    border: none;
+    padding: 4px 6px;
+}
+
+QListView#collectionNavigation::item {
+    background: transparent;
+    color: palette(text);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 5px 6px;
+    margin: 1px 1px;
+}
+
+QListView#collectionNavigation::item:hover {
+    background: palette(midlight);
+}
+
+QListView#collectionNavigation::item:selected {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
+
+QHeaderView::section {
+    background: palette(alternate-base);
+    color: palette(window-text);
+    border: none;
+    border-right: 1px solid palette(midlight);
+    border-bottom: 1px solid palette(midlight);
+    padding: 5px 8px;
+}
+
+QTableView {
+    background: palette(base);
+    gridline-color: palette(midlight);
+    border: 1px solid transparent;
+}
+
+QCheckBox, QRadioButton {
+    color: palette(window-text);
+    spacing: 8px;
+}
+
+QCheckBox:disabled, QRadioButton:disabled {
+    color: palette(mid);
+}
+
+QCheckBox::indicator, QListWidget::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1.5px solid palette(mid);
+    background: palette(base);
+}
+
+QCheckBox::indicator:hover, QListWidget::indicator:hover {
+    border-color: palette(highlight);
+}
+
+QCheckBox::indicator:checked, QListWidget::indicator:checked {
+    background: palette(highlight);
+    border-color: palette(highlight);
+    image: url(:/material-icons/check.svg);
+}
+
+QCheckBox::indicator:disabled, QListWidget::indicator:disabled {
+    background: palette(alternate-base);
+    border-color: palette(midlight);
+}
+
+QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
+    border-radius: 9px;
+    border: 1.5px solid palette(mid);
+    background: palette(base);
+}
+
+QRadioButton::indicator:hover {
+    border-color: palette(highlight);
+}
+
+QRadioButton::indicator:checked {
+    background: palette(highlight);
+    border-color: palette(highlight);
+    image: url(:/material-icons/radio.svg);
+}
+
+QRadioButton::indicator:disabled {
+    background: palette(alternate-base);
+    border-color: palette(midlight);
+}
+
+QGroupBox {
+    color: palette(window-text);
+    border: 1px solid palette(midlight);
+    border-radius: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0 4px;
+    color: palette(window-text);
+}
+
+QListWidget {
+    background: palette(base);
+    color: palette(text);
+    border: 1px solid palette(midlight);
+    border-radius: 6px;
+}
+
+QMenu {
+    background: palette(window);
+    color: palette(window-text);
+    border: 1px solid palette(midlight);
+    padding: 4px;
+}
+
+QMenu::item {
+    padding: 5px 18px 5px 10px;
+    border-radius: 5px;
+}
+
+QMenu::item:selected {
+    background: palette(highlight);
+    color: palette(highlighted-text);
+}
+
+QMenu::item:disabled {
+    color: palette(mid);
+}
+
+QSplitter::handle {
+    background: palette(midlight);
+}
+
+QSplitter::handle:horizontal {
+    width: 1px;
+}
+
+QSplitter::handle:vertical {
+    height: 1px;
+}
+
+QFrame#tableSummaryBar {
+    background: palette(alternate-base);
+    border-top: 1px solid palette(midlight);
+}
+
+QProgressBar {
+    background: palette(alternate-base);
+    border: 1px solid palette(midlight);
+    border-radius: 6px;
+    text-align: center;
+    height: 14px;
+    color: palette(text);
+    font-size: 11px;
+}
+
+QProgressBar::chunk {
+    background: palette(highlight);
+    border-radius: 5px;
+}
+
+QToolTip {
+    background: palette(window);
+    color: palette(window-text);
+    border: 1px solid palette(midlight);
+    border-radius: 6px;
+    padding: 4px 8px;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 9px;
+    margin: 2px;
+}
+
+QScrollBar::handle:vertical {
+    background: palette(midlight);
+    border-radius: 4px;
+    min-height: 24px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: palette(mid);
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical,
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    background: transparent;
+    border: none;
+    height: 0px;
+    width: 0px;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 9px;
+    margin: 2px;
+}
+
+QScrollBar::handle:horizontal {
+    background: palette(midlight);
+    border-radius: 4px;
+    min-width: 24px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: palette(mid);
+}

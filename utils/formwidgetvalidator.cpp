@@ -7,12 +7,18 @@
 //-----------------------------------------------------------------------------
 
 #include "metadatapropertiesparser.h"
+#include "cascadechoices.h"
 #include "formwidgetvalidator.h"
-#include "../components/sync_framework/syncsession.h"
 
 #include <QtCore/QVariant>
 #include <QtCore/QString>
 #include <QtCore/QObject>
+#include <QDateTime>
+#include <QRegularExpression>
+#include <QStringList>
+#include <QUrl>
+
+#include <cmath>
 
 
 //-----------------------------------------------------------------------------
@@ -38,13 +44,6 @@ bool FormWidgetValidator::validate(const QVariant &inputData,
 {
     bool valid = true;
 
-    //if read-only mode, reject
-    if (SyncSession::IS_READ_ONLY) {
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        return false;
-    }
-
     switch (m_fieldType) {
     case MetadataEngine::TextType:
     case MetadataEngine::URLTextType:
@@ -69,6 +68,130 @@ bool FormWidgetValidator::validate(const QVariant &inputData,
     }
 
     return valid;
+}
+
+
+bool FormWidgetValidator::isStrict(const QString &editProperties)
+{
+    return MetadataPropertiesParser(editProperties).getValue("strict") == "1";
+}
+
+QString FormWidgetValidator::strictError(MetadataEngine::FieldType type,
+                                         const QVariant &value,
+                                         const QString &editProperties,
+                                         const QString &displayProperties)
+{
+    MetadataPropertiesParser rules(editProperties);
+    if (type == MetadataEngine::ComboboxType && CascadeChoices::enabled(displayProperties)) {
+        const auto id = value.toString();
+        if (id.isEmpty())
+            return rules.getValue("noEmpty") == "1" ? QObject::tr("Choose a value.") : QString();
+        if (!CascadeChoices::paths(CascadeChoices::tree(displayProperties)).contains(id))
+            return QObject::tr("Choose a complete value from the pick list.");
+        return {};
+    }
+    if (type == MetadataEngine::TextType
+            && MetadataPropertiesParser(displayProperties).getValue("section") == "1")
+        return {};
+    if (rules.getValue("strict") != "1")
+        return {};
+
+    const QString text = value.toString().trimmed();
+    bool integerOk;
+    const int integer = text.toInt(&integerOk);
+    const bool unset = text.isEmpty()
+            || (type == MetadataEngine::ComboboxType && integerOk && integer == -1)
+            || (type == MetadataEngine::ImageType && integerOk && integer == 0);
+    if (unset)
+        return rules.getValue("noEmpty") == "1" ? QObject::tr("Enter a value.") : QString();
+
+    switch (type) {
+    case MetadataEngine::TextType: {
+        MetadataPropertiesParser display(displayProperties);
+        if (display.getValue("phone") == "1") {
+            static const QRegularExpression phoneChars(R"(\A[\d\s\-\+\(\)\.xXextEXT]+\z)");
+            int digits = 0;
+            for (const QChar &ch : text) {
+                if (ch.isDigit())
+                    ++digits;
+            }
+            if (!phoneChars.match(text).hasMatch() || digits < 3)
+                return QObject::tr("Enter a valid phone number.");
+        }
+        break;
+    }
+    case MetadataEngine::NumericType: {
+        bool ok;
+        double number = text.toDouble(&ok);
+        if (!ok || !std::isfinite(number))
+            return QObject::tr("Enter a finite number.");
+        break;
+    }
+    case MetadataEngine::DateType:
+        if (!value.toDateTime().isValid())
+            return QObject::tr("Enter a valid date and time.");
+        break;
+    case MetadataEngine::CheckboxType:
+        if (value.type() != QVariant::Bool && (!integerOk || integer < 0 || integer > 1))
+            return QObject::tr("Choose checked or unchecked.");
+        break;
+    case MetadataEngine::ComboboxType: {
+        MetadataPropertiesParser display(displayProperties);
+        const int itemCount = display.getValue("items").split(',', QString::SkipEmptyParts).size();
+        if (display.getValue("multiSelect") == "1") {
+            for (const QString &part : text.split(',', QString::SkipEmptyParts)) {
+                bool ok = false;
+                const int idx = part.trimmed().toInt(&ok);
+                if (!ok || idx < 0 || idx >= itemCount)
+                    return QObject::tr("Choose valid tags from the list.");
+            }
+        } else if (!integerOk || integer < 0 || integer >= itemCount) {
+            return QObject::tr("Choose an item from the list.");
+        }
+        break;
+    }
+    case MetadataEngine::ProgressType: {
+        MetadataPropertiesParser display(displayProperties);
+        bool boundOk;
+        int maximum = display.getValue("max").toInt(&boundOk);
+        if (!boundOk || maximum <= 0)
+            maximum = (display.getValue("rating") == "1") ? 5 : 100;
+        if (!integerOk || integer < 0 || integer > maximum)
+            return QObject::tr("Enter a whole number between 0 and %1.").arg(maximum);
+        break;
+    }
+    case MetadataEngine::ImageType:
+        if (!integerOk || integer <= 0)
+            return QObject::tr("Choose an image attachment.");
+        break;
+    case MetadataEngine::FilesType: {
+        QString ids = text;
+        if (ids.endsWith(','))
+            ids.chop(1);
+        for (const QString &id : ids.split(',')) {
+            bool ok;
+            const int file = id.toInt(&ok);
+            if (!ok || file <= 0)
+                return QObject::tr("Choose valid file attachments.");
+        }
+        break;
+    }
+    case MetadataEngine::URLTextType: {
+        const QUrl url(text, QUrl::StrictMode);
+        if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https") || url.host().isEmpty())
+            return QObject::tr("Enter a full web address beginning with https:// or http://.");
+        break;
+    }
+    case MetadataEngine::EmailTextType: {
+        static const QRegularExpression email(R"(\A[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+\z)");
+        if (!email.match(text).hasMatch())
+            return QObject::tr("Enter an email address such as name@example.com.");
+        break;
+    }
+    default:
+        break;
+    }
+    return {};
 }
 
 
@@ -103,8 +226,10 @@ bool FormWidgetValidator::validateNumericType(const QVariant &inputData,
     if (!inputString.isEmpty()) { //allow empty values
         bool ok;
         inputString.toDouble(&ok);
-        if (!ok)
+        if (!ok) {
+            errorMessage.append(QObject::tr("Enter a valid number."));
             valid = false;
+        }
     }
 
     //check no empty property

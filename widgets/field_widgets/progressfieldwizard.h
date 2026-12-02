@@ -40,6 +40,7 @@ public:
                                = AbstractFieldWizard::NewEditMode);
     ~ProgressFieldWizard();
 
+    void setRating(bool rating);
     void getFieldProperties(QString &displayProperties,
                             QString &editProperties,
                             QString &triggerProperties);
@@ -47,6 +48,7 @@ public:
 
 private:
     Ui::ProgressFieldWizard *ui;
+    bool m_rating = false;
 };
 
 #endif // PROGRESSFIELDWIZARD_H

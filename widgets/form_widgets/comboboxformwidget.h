@@ -23,6 +23,9 @@
 class QLabel;
 class QVBoxLayout;
 class QComboBox;
+class QToolButton;
+class QAction;
+class CascadePicker;
 
 
 //-----------------------------------------------------------------------------
@@ -63,13 +66,19 @@ private:
 
     /** Set the focus policy to accept focus and to redirect it to input line */
     void setupFocusPolicy();
+    void updateTagsButtonText();
 
     QLabel *m_fieldNameLabel;
     QComboBox *m_comboBox;
+    QToolButton *m_tagsButton = nullptr;
+    QList<QAction *> m_tagActions;
+    CascadePicker *m_cascade = nullptr;
     QVBoxLayout *m_mainLayout;
     QStringList m_itemNameList;
     int m_default; /**< The default value */
     bool m_markEmpty; /**< If data is empty mark field */
+    bool m_multiSelect = false;
+    bool m_colorCoded = false;
     int m_lastValidIndex; /**< Last valid index */
 };
 

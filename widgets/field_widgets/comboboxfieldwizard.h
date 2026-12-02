@@ -23,6 +23,7 @@
 namespace Ui {
 class ComboboxFieldWizard;
 }
+class QCheckBox;
 
 
 //-----------------------------------------------------------------------------
@@ -54,13 +55,15 @@ private slots:
     void updateDefaultComboBox();
     void defaultItemChanged();
     void clearDefaultItemSlot();
-    void finishButtonClicked();
 
 private:
+    bool applyFieldChanges() override;
     Ui::ComboboxFieldWizard *ui;
     int m_default;
     QString m_pendingDefaultSqlStatement;
     QStringList m_pendingSqlStatements;
+    QCheckBox *m_multiSelectCheckBox;
+    QCheckBox *m_colorCodedCheckBox;
 };
 
 #endif // COMBOBOXFIELDWIZARD_H

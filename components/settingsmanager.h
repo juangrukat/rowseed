@@ -108,54 +108,6 @@ public:
     /** Restore last used record (row) of current collection */
     int restoreLastUsedRecord();
 
-    /** Return whether a cloud sync service has been configured and is active */
-    bool isCloudSyncActive();
-
-    /** Activate/deactivate current configured cloud sync service */
-    void setCloudSyncActive(bool a);
-
-    /** Save access token (in encoded form) for sync service */
-    void saveEncodedAccessToken(const QString &token);
-
-    /** Restore access token (in encoded form) for sync service */
-    QString restoreEncodedAccessToken();
-
-    /** Save the id of the current configured cloud sync service */
-    void saveCurrentCloudSyncService(int id);
-
-    /** Restore the id of the current configured cloud sync service */
-    int restoreCurrentCloudSyncService();
-
-    /** Set boolean for first time sync, true means that no sync ever happened */
-    void setCloudSyncFirstTime(bool b);
-
-    /** Return whether the first sync was already done (false) or not (true) */
-    bool isCloudSyncFirstTime();
-
-    /** Set boolean if cloud has already been initialized from this client */
-    void setCloudSyncInitialized(bool b);
-
-    /** Return whether the cloud has already been initialized from this client */
-    bool isCloudSyncInitialized();
-
-    /** Save the state of local data change since last sync */
-    void saveCloudLocalDataChanged(bool b);
-
-    /** Restore local modification state since last sync */
-    bool restoreCloudLocalDataChanged();
-
-    /** Save cloud sync revision */
-    void saveCloudSyncRevision(quint64 revision);
-
-    /** Restore cloud sync revision */
-    quint64 restoreCloudSyncRevision();
-
-    /** Save the specified cloud sync session key */
-    void saveCloudSessionKey(const QString &sessionKey);
-
-    /** Restore the cloud sync session key */
-    QString restoreCloudSessionKey();
-
     /** Save state on check updates at startup */
     void saveCheckUpdates(bool b);
 
@@ -167,24 +119,6 @@ public:
 
     /** Set whether user already confirmed updates checking */
     void saveUserConfirmedAutoUpdateChecks(const bool wasAsked);
-
-    /** Save list of files to upload */
-    void saveToUploadList(const QStringList &list);
-
-    /** Restore list of files to upload */
-    QStringList restoreToUploadList();
-
-    /** Save list of files to delete */
-    void saveToDeleteList(const QStringList &list);
-
-    /** Restore list of files to delete */
-    QStringList restoreToDeleteList();
-
-    /** Save list of files to watch/check for changes */
-    void saveToWatchList(const QHash<QString,QDateTime> &map);
-
-    /** Restore list of files to watch/check for changes */
-    QHash<QString,QDateTime> restoreToWatchList();
 
     /** Save custom database directory */
     void saveCustomDatabaseDir(const QString &dbDir);

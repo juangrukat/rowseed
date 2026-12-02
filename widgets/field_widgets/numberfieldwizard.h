@@ -23,6 +23,9 @@
 namespace Ui {
 class NumberFieldWizard;
 }
+class QLineEdit;
+class QCheckBox;
+class QLabel;
 
 
 //-----------------------------------------------------------------------------
@@ -50,6 +53,10 @@ private slots:
 
 private:
     Ui::NumberFieldWizard *ui;
+    QLabel *m_currencyLabel;
+    QLineEdit *m_currencySymbolEdit;
+    QLineEdit *m_defaultValueEdit;
+    QCheckBox *m_autoIncCheckBox;
 };
 
 #endif // NUMBERFIELDWIZARD_H

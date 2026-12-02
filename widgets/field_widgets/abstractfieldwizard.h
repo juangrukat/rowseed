@@ -83,7 +83,7 @@ public:
      *               is passed in loadField() and stored in m_fieldId,
      *               same for collectionId.
      */
-    void createField(MetadataEngine::FieldType fieldType, EditMode mode);
+    bool createField(MetadataEngine::FieldType fieldType, EditMode mode, bool strict);
 
 signals:
     /**
@@ -103,6 +103,8 @@ signals:
     void finishSignal();
 
 protected:
+    virtual bool applyFieldChanges() { return true; }
+
     int m_fieldId; /**< The field which is being edited/duplicated
                         if editing mode is modify */
     int m_collectionId; /**< The collection if editing mode is modify */

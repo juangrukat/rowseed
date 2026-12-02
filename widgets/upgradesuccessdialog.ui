@@ -17,7 +17,7 @@
    <item>
     <widget class="QLabel" name="label_2">
      <property name="text">
-      <string>&lt;h3&gt;Symphytum Update&lt;/h3&gt;</string>
+      <string>&lt;h3&gt;Rowseed Update&lt;/h3&gt;</string>
      </property>
     </widget>
    </item>

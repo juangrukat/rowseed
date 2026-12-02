@@ -12,7 +12,6 @@
 #include "../../components/metadataengine.h"
 #include "../../components/settingsmanager.h"
 #include "../../components/undocommands.h"
-#include "../../components/sync_framework/syncsession.h"
 #include "../../widgets/mainwindow.h"
 #include "../../utils/collectionfieldcleaner.h"
 
@@ -36,35 +35,7 @@ CollectionListView::CollectionListView(QWidget *parent) :
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setItemDelegate(new CollectionViewDelegate(this));
 
-    setStyleSheet(
-                "QListView { "
-                "border: none; "
-                "background-color: transparent;"
-                "font-size: 13px;"
-                "}"
-                "QListView:item { "
-                "padding-bottom: 3px;"
-                "padding-top: 3px;"
-                "padding-left: 15px;"
-                "border: none;" //workaround qt stylesheet bug, border must be specificated
-                "}"
-                "QListView:item:selected { "
-                "border-top: 1px solid #57A5DA;"
-                "border-bottom: 1px solid #2B7CBD;"
-                "background-color: qlineargradient(spread:pad, x1:0.506926, y1:1, x2:0.512, y2:0, stop:0 rgba(46, 137, 205, 255),"
-                                                  "stop:1 rgba(108, 186, 230, 255));"
-                "color: white;"
-                "}"
-#ifdef Q_OS_OSX
-                "QListView:item:selected:!active { "
-                "border-top: 1px solid #BBC5D5;"
-                "border-bottom: 1px solid #92A0B8;"
-                "background-color: qlineargradient(spread:pad, x1:0.506926, y1:1, x2:0.512, y2:0, stop:0 rgba(155, 170, 195, 255),"
-                                                  "stop:1 rgba(195, 204, 222, 255));"
-                "color: white;"
-                "}"
-#endif // Q_OS_OSX
-                );
+    setObjectName("collectionNavigation");
 
     //set model
     attachModel();
@@ -109,13 +80,8 @@ CollectionListView::CollectionListView(QWidget *parent) :
 
 void CollectionListView::createNewCollection()
 {
-    if (SyncSession::IS_READ_ONLY) return;
-
     //add item
     m_model->addCollection(MetadataEngine::getInstance().getNewCollectionOrderCount());
-
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
 
     //prepare collection table and metadata
     MetadataEngine::getInstance().createNewCollection();
@@ -135,7 +101,7 @@ void CollectionListView::deleteCollection()
 {
     int collectionId = MetadataEngine::getInstance().getCurrentCollectionId();
 
-    if ((collectionId == 0) || SyncSession::IS_READ_ONLY) return; //0 stands for invalid
+    if (collectionId == 0) return; //0 stands for invalid
 
     //ask for confirmation
     QMessageBox box(QMessageBox::Question, tr("Delete Collection"),
@@ -185,9 +151,6 @@ void CollectionListView::deleteCollection()
     QModelIndex first = m_model->index(0, 1);
     if (first.isValid())
         setCurrentIndex(first);
-
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
 }
 
 void CollectionListView::duplicateCollection()
@@ -195,7 +158,7 @@ void CollectionListView::duplicateCollection()
     MetadataEngine *m = &MetadataEngine::getInstance();
     int collectionId = m->getCurrentCollectionId();
 
-    if ((collectionId == 0) || SyncSession::IS_READ_ONLY) return; //0 stands for invalid
+    if (collectionId == 0) return; //0 stands for invalid
 
     //ask for content or only structure copy
     QMessageBox box(this);
@@ -244,9 +207,6 @@ void CollectionListView::duplicateCollection()
     //set new collection as current
     QModelIndex index = m_model->index(m_model->rowCount() - 1, 1);
     setCurrentIndex(index);
-
-    //set local data changed
-    SyncSession::LOCAL_DATA_CHANGED = true;
 }
 
 void CollectionListView::attachModel()
@@ -375,7 +335,7 @@ void CollectionListView::moveUpActionTriggered()
 {
     int collectionId = MetadataEngine::getInstance().getCurrentCollectionId();
 
-    if ((collectionId == 0) || SyncSession::IS_READ_ONLY) return; //0 stands for invalid
+    if (collectionId == 0) return; //0 stands for invalid
 
     int order = MetadataEngine::getInstance().getCollectionOrder(collectionId);
     if (order > 1) { //skip if already top element
@@ -384,9 +344,6 @@ void CollectionListView::moveUpActionTriggered()
         //reload view
         this->detachModel();
         this->attachModel();
-
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
     }
 }
 
@@ -394,7 +351,7 @@ void CollectionListView::moveDownActionTriggered()
 {
     int collectionId = MetadataEngine::getInstance().getCurrentCollectionId();
 
-    if ((collectionId == 0) || SyncSession::IS_READ_ONLY) return; //0 stands for invalid
+    if (collectionId == 0) return; //0 stands for invalid
 
     int order = MetadataEngine::getInstance().getCollectionOrder(collectionId);
     int maxOrder = MetadataEngine::getInstance().getMaxCollectionOrderCount();
@@ -404,9 +361,6 @@ void CollectionListView::moveDownActionTriggered()
         //reload view
         this->detachModel();
         this->attachModel();
-
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true;
     }
 }
 

@@ -10,10 +10,10 @@
 #include "ui_preferencesdialog.h"
 #include "../components/settingsmanager.h"
 #include "../components/databasemanager.h"
-#include "../components/sync_framework/syncengine.h"
-#include "../components/sync_framework/syncsession.h"
-#include "../components/filemanager.h"
 #include "../utils/definitionholder.h"
+#include "../utils/materialtheme.h"
+
+#include <QtWidgets/QApplication>
 
 #include <QtWidgets/QSpinBox>
 #include <QtWidgets/QCheckBox>
@@ -23,6 +23,8 @@
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFontComboBox>
+#include <QtGui/QDesktopServices>
+#include <QtCore/QUrl>
 
 
 //-----------------------------------------------------------------------------
@@ -33,7 +35,6 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
     QDialog(parent),
     ui(new Ui::PreferencesDialog),
     m_settingsManager(nullptr),
-    m_cloudChanged(false),
     m_softwareReset(false),
     m_appearanceChanged(false),
     m_databasePathChanged(false)
@@ -45,6 +46,9 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
     m_settingsManager = new SettingsManager;
 
     //setup widgets
+    m_autoBackupCheckBox = new QCheckBox(tr("Auto-backup database on quit (keep last 5 in backups/)"), ui->groupBox_5);
+    if (auto *grid = qobject_cast<QGridLayout *>(ui->groupBox_5->layout()))
+        grid->addWidget(m_autoBackupCheckBox, 2, 0, 1, 4);
     initSettings();
 
     //load settings
@@ -57,12 +61,10 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
             this, SLOT(currentCategoryChanged()));
     connect(ui->updatesComboBox, SIGNAL(activated(int)),
             this, SLOT(updatesComboBoxChanged()));
-    connect(ui->cloudStatusComboBox, SIGNAL(activated(int)),
-            this, SLOT(cloudStateComboBoxChanged()));
-    connect(ui->cloudUnlinkButton, SIGNAL(clicked()),
-            this, SLOT(cloundUnlinkButtonClicked()));
     connect(ui->softwareResetButton, SIGNAL(clicked()),
             this, SLOT(softwareResetButtonClicked()));
+    connect(ui->themeComboBox, SIGNAL(activated(int)),
+            this, SLOT(themeComboBoxChanged()));
     connect(ui->formViewColorCombo, SIGNAL(activated(int)),
             this, SLOT(formViewColorComboChanged()));
     connect(ui->formViewFontSizeComboBox, SIGNAL(activated(int)),
@@ -79,10 +81,18 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
             this, SLOT(cacheImagesTableViewCheckBoxChanged()));
     connect(ui->hideImagesTableViewCheckBox, &QCheckBox::stateChanged,
             this, &PreferencesDialog::hideImagesTableViewCheckBoxChanged);
+    connect(ui->revealDbPathButton, SIGNAL(clicked(bool)),
+            this, SLOT(revealDbPathButtonClicked()));
     connect(ui->browseDbPathButton, SIGNAL(clicked(bool)),
             this, SLOT(browseDbPathButtonClicked()));
     connect(ui->resetDbPathButton, SIGNAL(clicked(bool)),
             this, SLOT(resetDbPathButtonClicked()));
+    connect(m_autoBackupCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
+        m_settingsManager->saveProperty("autoBackupOnQuit", "backup", checked);
+    });
+#ifndef Q_OS_MAC
+    ui->revealDbPathButton->setText(tr("Open Folder"));
+#endif
 
     if (DefinitionHolder::APP_STORE) {
         //disable updates
@@ -96,11 +106,6 @@ PreferencesDialog::~PreferencesDialog()
 
     if (m_settingsManager)
         delete m_settingsManager;
-}
-
-bool PreferencesDialog::cloudSyncChanged()
-{
-    return m_cloudChanged;
 }
 
 bool PreferencesDialog::softwareResetActivated()
@@ -134,61 +139,21 @@ void PreferencesDialog::updatesComboBoxChanged()
                 ui->updatesComboBox->currentIndex() == 0);
 }
 
-void PreferencesDialog::cloudStateComboBoxChanged()
-{
-    bool enabled = ui->cloudStatusComboBox->currentIndex();
-
-    if (enabled) {
-        if (!m_settingsManager->isCloudSyncActive()) {
-            m_settingsManager->setCloudSyncActive(true);
-            //cause conflict
-            SyncSession::LOCAL_DATA_CHANGED = true;
-            m_cloudChanged = true;
-        }
-    } else {
-        if ((!SyncSession::IS_READ_ONLY) && SyncSession::IS_ONLINE) {
-            SyncEngine::getInstance().startCloseCloudSession();
-        }
-        SyncSession::IS_ONLINE = false;
-        SyncSession::IS_ENABLED = false;
-        SyncSession::IS_READ_ONLY = false;
-        m_settingsManager->setCloudSyncActive(false);
-        //cause conflict
-        m_settingsManager->saveCloudLocalDataChanged(true);
-        m_settingsManager->saveCloudSessionKey("invalid");
-        m_cloudChanged = true;
-    }
-}
-
-void PreferencesDialog::cloundUnlinkButtonClicked()
-{
-    bool close = (!SyncSession::IS_READ_ONLY) && SyncSession::IS_ONLINE;
-
-    //set state
-    SyncSession::IS_ONLINE = false;
-    SyncSession::IS_ENABLED = false;
-    SyncSession::IS_READ_ONLY = false;
-
-    //close session if open
-    if (close) {
-        SyncEngine::getInstance().startCloseCloudSession();
-    }
-
-    //delete all cloud related settings
-    m_settingsManager->deleteObjectProperties("cloudSync");
-
-    //clear file manager's lists
-    FileManager fm(this);
-    fm.clearAllLists();
-
-    //set status disabled
-    ui->cloudStatusComboBox->setCurrentIndex(0);
-}
-
 void PreferencesDialog::softwareResetButtonClicked()
 {
     m_softwareReset = true;
     accept();
+}
+
+void PreferencesDialog::themeComboBoxChanged()
+{
+    static const QStringList modes = {"system", "light", "dark"};
+    const int index = ui->themeComboBox->currentIndex();
+    const QString mode = (index >= 0 && index < modes.size()) ? modes.at(index) : QString("system");
+    m_settingsManager->saveProperty("theme", "appearance", mode);
+    if (qApp)
+        applyMaterialTheme(*qApp, mode);
+    m_appearanceChanged = true;
 }
 
 void PreferencesDialog::formViewColorComboChanged()
@@ -284,6 +249,18 @@ void PreferencesDialog::hideImagesTableViewCheckBoxChanged()
                              QMessageBox::Ok);
 }
 
+void PreferencesDialog::revealDbPathButtonClicked()
+{
+    QString dirPath = ui->dbPathLineEdit->text().trimmed();
+    if (dirPath.isEmpty()) {
+        dirPath = QFileInfo(DatabaseManager::getInstance().getDatabasePath()).dir().path();
+    }
+    if (!dirPath.isEmpty()) {
+        QDir().mkpath(dirPath);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(dirPath));
+    }
+}
+
 void PreferencesDialog::browseDbPathButtonClicked()
 {
     QString currentDbPath;
@@ -358,8 +335,6 @@ void PreferencesDialog::loadSettings()
 {
     if (!m_settingsManager->restoreCheckUpdates())
         ui->updatesComboBox->setCurrentIndex(1);
-    if (m_settingsManager->isCloudSyncActive())
-        ui->cloudStatusComboBox->setCurrentIndex(1);
 
     //database path
     QString dbPath = m_settingsManager->restoreCustomDatabaseDir();
@@ -368,6 +343,12 @@ void PreferencesDialog::loadSettings()
                                           .getDatabasePath()).dir().path();
     }
     ui->dbPathLineEdit->setText(dbPath);
+    const QVariant autoBak = m_settingsManager->restoreProperty("autoBackupOnQuit", "backup");
+    m_autoBackupCheckBox->setChecked(autoBak.isValid() ? autoBak.toBool() : true);
+
+    //color theme
+    const QString theme = m_settingsManager->restoreProperty("theme", "appearance").toString();
+    ui->themeComboBox->setCurrentIndex(theme == "dark" ? 2 : theme == "light" ? 1 : 0);
 
     //form view background color
     int colorCodeIndex = m_settingsManager->restoreProperty(

@@ -7,14 +7,40 @@
 //-----------------------------------------------------------------------------
 
 #include "comboboxformwidget.h"
+#include "../cascadepicker.h"
+#include "../../utils/cascadechoices.h"
 #include "../../utils/metadatapropertiesparser.h"
 #include "../../utils/formwidgetvalidator.h"
 #include "../../components/metadataengine.h"
 
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QComboBox>
+#include <QtWidgets/QMenu>
+#include <QtWidgets/QToolButton>
 #include <QtWidgets/QVBoxLayout>
+#include <QtGui/QPainter>
+#include <QtGui/QPixmap>
 #include <QtCore/QVariant>
+
+namespace {
+
+QIcon choiceColorDot(int index)
+{
+    static const char *palette[] = {
+        "#2563EB", "#16A34A", "#D97706", "#DC2626",
+        "#7C3AED", "#0891B2", "#DB2777", "#4B5563"
+    };
+    QPixmap pix(12, 12);
+    pix.fill(Qt::transparent);
+    QPainter p(&pix);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(palette[index % 8]));
+    p.drawEllipse(1, 1, 10, 10);
+    return QIcon(pix);
+}
+
+} // namespace
 
 
 //-----------------------------------------------------------------------------
@@ -56,11 +82,36 @@ QString ComboboxFormWidget::getFieldName() const
 
 void ComboboxFormWidget::clearData()
 {
-    m_comboBox->setCurrentIndex(-1);
+    if (m_cascade) {
+        m_cascade->setValue({});
+    } else if (m_multiSelect && m_tagsButton) {
+        for (QAction *a : m_tagActions)
+            a->setChecked(false);
+        updateTagsButtonText();
+    } else {
+        m_comboBox->setCurrentIndex(-1);
+    }
 }
 
 void ComboboxFormWidget::setData(const QVariant &data)
 {
+    if (m_cascade) {
+        m_cascade->setValue(data.toString());
+        return;
+    }
+    if (m_multiSelect && m_tagsButton) {
+        const auto parts = data.toString().split(',', QString::SkipEmptyParts);
+        QSet<int> selected;
+        for (const QString &p : parts) {
+            bool ok = false;
+            int idx = p.trimmed().toInt(&ok);
+            if (ok) selected.insert(idx);
+        }
+        for (int i = 0; i < m_tagActions.size(); ++i)
+            m_tagActions.at(i)->setChecked(selected.contains(i));
+        updateTagsButtonText();
+        return;
+    }
     int value;
     bool validData;
 
@@ -78,27 +129,88 @@ void ComboboxFormWidget::setData(const QVariant &data)
 
 QVariant ComboboxFormWidget::getData() const
 {
-   return m_comboBox->currentIndex();
+    if (m_cascade)
+        return m_cascade->value();
+    if (m_multiSelect && m_tagsButton) {
+        QStringList indices;
+        for (int i = 0; i < m_tagActions.size(); ++i) {
+            if (m_tagActions.at(i)->isChecked())
+                indices.append(QString::number(i));
+        }
+        return indices.join(',');
+    }
+    return m_comboBox->currentIndex();
 }
 
 void ComboboxFormWidget::loadMetadataDisplayProperties(const QString &metadata)
 {
+    if (CascadeChoices::enabled(metadata)) {
+        if (!m_cascade) {
+            m_cascade = new CascadePicker(this);
+            m_mainLayout->insertWidget(1, m_cascade);
+            m_comboBox->hide();
+            setFocusProxy(m_cascade);
+            connect(m_cascade, &CascadePicker::selectionEdited, this, &AbstractFormWidget::dataEdited);
+        }
+        m_cascade->setChoices(CascadeChoices::tree(metadata));
+        return;
+    }
     MetadataPropertiesParser parser(metadata);
     if (metadata.size() == 0) return;
+
+    m_multiSelect = parser.getValue("multiSelect") == "1";
+    m_colorCoded = parser.getValue("colorCoded") == "1";
 
     QString v;
 
     //load items
     v = parser.getValue("items");
     m_itemNameList = v.split(',', QString::SkipEmptyParts);
-    foreach (QString s, m_itemNameList) {
-        //replace some escape codes
+    QStringList decodedItems;
+    for (QString s : m_itemNameList) {
         s.replace("\\comma", ",");
         s.replace("\\colon", ":");
         s.replace("\\semicolon", ";");
         s.replace("\\doublequote", "\"");
         s.replace("\\singlequote", "'");
-        m_comboBox->addItem(s);
+        decodedItems.append(s);
+    }
+    m_itemNameList = decodedItems;
+
+    if (m_multiSelect) {
+        if (!m_tagsButton) {
+            m_tagsButton = new QToolButton(this);
+            m_tagsButton->setPopupMode(QToolButton::InstantPopup);
+            m_tagsButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            m_tagsButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+            m_tagsButton->setFocusPolicy(Qt::StrongFocus);
+            m_mainLayout->insertWidget(1, m_tagsButton);
+            m_comboBox->hide();
+            setFocusProxy(m_tagsButton);
+        }
+        auto *menu = new QMenu(m_tagsButton);
+        m_tagActions.clear();
+        for (int i = 0; i < decodedItems.size(); ++i) {
+            QAction *act = menu->addAction(decodedItems.at(i));
+            act->setCheckable(true);
+            if (m_colorCoded)
+                act->setIcon(choiceColorDot(i));
+            connect(act, &QAction::toggled, this, [this] {
+                updateTagsButtonText();
+                emit dataEdited();
+            });
+            m_tagActions.append(act);
+        }
+        m_tagsButton->setMenu(menu);
+        updateTagsButtonText();
+    } else {
+        m_comboBox->clear();
+        for (int i = 0; i < decodedItems.size(); ++i) {
+            if (m_colorCoded)
+                m_comboBox->addItem(choiceColorDot(i), decodedItems.at(i));
+            else
+                m_comboBox->addItem(decodedItems.at(i));
+        }
     }
 
     v = parser.getValue("default");
@@ -108,6 +220,18 @@ void ComboboxFormWidget::loadMetadataDisplayProperties(const QString &metadata)
 
     v = parser.getValue("markEmpty");
     if (v == "1") m_markEmpty = true;
+}
+
+void ComboboxFormWidget::updateTagsButtonText()
+{
+    if (!m_tagsButton)
+        return;
+    QStringList chosen;
+    for (int i = 0; i < m_tagActions.size(); ++i) {
+        if (m_tagActions.at(i)->isChecked())
+            chosen.append(m_itemNameList.value(i));
+    }
+    m_tagsButton->setText(chosen.isEmpty() ? tr("Select tags...") : chosen.join(", "));
 }
 
 
@@ -151,7 +275,7 @@ void ComboboxFormWidget::updateStyleSheet()
     //generate style
     style.append(
                 "QLabel {"
-                "color: gray;"
+                "color: palette(mid); font-size: 11px; font-weight: 600;"
                 );
     if (m_markEmpty && (m_comboBox->currentIndex() == -1)) {
         style.append(
@@ -166,7 +290,7 @@ void ComboboxFormWidget::updateStyleSheet()
 
 void ComboboxFormWidget::setupFocusPolicy()
 {
-    m_comboBox->setFocusPolicy(Qt::ClickFocus);
+    m_comboBox->setFocusPolicy(Qt::StrongFocus);
     setFocusProxy(m_comboBox);
     setFocusPolicy(Qt::StrongFocus);
 }

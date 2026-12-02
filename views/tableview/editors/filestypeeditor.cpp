@@ -7,9 +7,11 @@
 //-----------------------------------------------------------------------------
 
 #include "filestypeeditor.h"
+#include <QImageReader>
+#include <QMessageBox>
+#include <algorithm>
 #include "../../../components/filemanager.h"
 #include "../../../components/metadataengine.h"
-#include "../../../components/sync_framework/syncsession.h"
 
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
@@ -27,11 +29,11 @@
 // Public
 //-----------------------------------------------------------------------------
 
-FilesTypeEditor::FilesTypeEditor(QWidget *parent) :
-    QWidget(parent)
+FilesTypeEditor::FilesTypeEditor(bool gallery, QWidget *parent) :
+    QWidget(parent), m_gallery(gallery)
 {
     //init
-    m_browseButton = new QPushButton(tr("Add files"), this);
+    m_browseButton = new QPushButton(m_gallery ? tr("Add images") : tr("Add files"), this);
     QFrame *backgroundFrame = new QFrame(this);
     QVBoxLayout *frameLayout = new QVBoxLayout(backgroundFrame);
     frameLayout->addWidget(m_browseButton);
@@ -83,26 +85,10 @@ QString FilesTypeEditor::getFiles()
 
 void FilesTypeEditor::browseButtonClicked()
 {
-    if (SyncSession::IS_READ_ONLY) {
-        //on invalid input show message
-        QString errorMessage;
-        errorMessage.append(QObject::tr("Read-only mode: "
-                                        "Editing is not allowed."));
-        QWidget *parent = qobject_cast<QWidget*>(this->parent());
-        QMessageBox box(QMessageBox::Warning, tr("Invalid Input"),
-                        tr("The entered data is not valid!<br>"
-                           "%1").arg(errorMessage),
-                        QMessageBox::NoButton,
-                        parent);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        return;
-    }
-
     QStringList fileList = QFileDialog::getOpenFileNames(this,
-                                                      tr("Import Files"),
-                                                      QDir::homePath()
-                                                      );
+                                                      m_gallery ? tr("Import Images") : tr("Import Files"),
+                                                      QDir::homePath(),
+                                                      m_gallery ? FileManager::imageFilter() : QString());
     if (fileList.isEmpty())
         return;
 
@@ -127,6 +113,16 @@ void FilesTypeEditor::browseButtonClicked()
         }
     }
 
+    if (m_gallery) {
+        const int imported = fileList.size();
+        fileList.erase(std::remove_if(fileList.begin(), fileList.end(), [](const QString &file) {
+            return !QImageReader(file).canRead();
+        }), fileList.end());
+        if (fileList.size() != imported)
+            QMessageBox::information(this, tr("Import images"), tr("Unreadable or unsupported files were skipped."));
+    }
+    if (fileList.isEmpty())
+        return;
     int count = fileList.size();
 
     //init progress dialog

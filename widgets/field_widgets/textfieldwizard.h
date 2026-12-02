@@ -23,6 +23,10 @@
 namespace Ui {
 class TextFieldWizard;
 }
+class QLineEdit;
+class QCheckBox;
+class QComboBox;
+class QGroupBox;
 
 
 //-----------------------------------------------------------------------------
@@ -40,6 +44,7 @@ public:
                              = AbstractFieldWizard::NewEditMode);
     ~TextFieldWizard();
 
+    void setVariant(const QString &variant);
     void getFieldProperties(QString &displayProperties,
                             QString &editProperties,
                             QString &triggerProperties);
@@ -47,6 +52,15 @@ public:
     
 private:
     Ui::TextFieldWizard *ui;
+    QString m_variant;
+    QGroupBox *m_extraBox;
+    QLineEdit *m_defaultValueEdit;
+    QCheckBox *m_autoIncCheckBox;
+    QGroupBox *m_formulaBox;
+    QLineEdit *m_formulaEdit;
+    QGroupBox *m_linkBox;
+    QComboBox *m_linkCollectionCombo;
+    QComboBox *m_linkDisplayCombo;
 };
 
 #endif // TEXTFIELDWIZARD_H

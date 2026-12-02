@@ -7,11 +7,18 @@
 //-----------------------------------------------------------------------------
 
 #include "widgets/mainwindow.h"
+#include "components/workspacesocket.h"
 #include "utils/definitionholder.h"
+#include "utils/materialtheme.h"
 #include "utils/qtsingleapplication/qtsingleapplication.h"
 
 #include <QtCore/QTranslator>
 #include <QtCore/QLocale>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QVariant>
+#include <cstdio>
+#include <cstring>
 
 
 //-----------------------------------------------------------------------------
@@ -20,37 +27,62 @@
 
 int main(int argc, char *argv[])
 {
+    if (argc == 2 && std::strcmp(argv[1], "--workspace-request") == 0) {
+        QCoreApplication client(argc, argv);
+        return WorkspaceSocket::sendRequest();
+    }
+
+    if (argc == 2 && std::strcmp(argv[1], "--sqlite-version") == 0) {
+        QCoreApplication diagnostic(argc, argv);
+        auto db = QSqlDatabase::addDatabase("QSQLITE");
+        db.setDatabaseName(":memory:");
+        if (!db.open())
+            return 1;
+        QSqlQuery version(db);
+        if (!version.exec("SELECT sqlite_version()") || !version.next())
+            return 1;
+        std::printf("%s\n", qPrintable(version.value(0).toString()));
+        return 0;
+    }
+
     //enable high DPI scaling on Windows and Linux
     //NOTE: don't move, must be called before QApplication initialization
     //or it won't work at all
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+    QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
 
-    QtSingleApplication symphytumApp(argc, argv);
-    symphytumApp.setApplicationName(DefinitionHolder::NAME);
-    symphytumApp.setApplicationVersion(DefinitionHolder::VERSION);
-    symphytumApp.setOrganizationName(DefinitionHolder::COMPANY);
-    symphytumApp.setOrganizationDomain(DefinitionHolder::DOMAIN_NAME);
-    symphytumApp.setWindowIcon(QIcon(":/images/icons/symphytum.png"));
+    QtSingleApplication app("rowseed", argc, argv);
+    app.setApplicationName(DefinitionHolder::SETTINGS_NAME);
+    app.setApplicationDisplayName(DefinitionHolder::NAME);
+    app.setApplicationVersion(DefinitionHolder::VERSION);
+    app.setOrganizationName(DefinitionHolder::COMPANY);
+    app.setOrganizationDomain(DefinitionHolder::DOMAIN_NAME);
+    app.setWindowIcon(QIcon(":/images/icons/rowseed.png"));
 
     //only one instance allowed
-    if (symphytumApp.sendMessage("Wake up!"))
+    if (app.sendMessage("Wake up!"))
         return 0;
 
     //setup translations
     QTranslator qtTranslator;
     qtTranslator.load("qt_" + QLocale::system().name(),
                       ":/languages");
-    symphytumApp.installTranslator(&qtTranslator);
+    app.installTranslator(&qtTranslator);
     QTranslator myappTranslator;
-    myappTranslator.load("symphytum_" + QLocale::system().name(), ":/languages");
-    symphytumApp.installTranslator(&myappTranslator);
+    myappTranslator.load("rowseed_" + QLocale::system().name(), ":/languages");
+    app.installTranslator(&myappTranslator);
+
+    applyMaterialTheme(app);
 
     //init gui
     MainWindow w;
+    WorkspaceSocket workspace;
+    QObject::connect(&workspace, &WorkspaceSocket::preparingWrite, &w, [&w] { w.setFocus(); });
+    QObject::connect(&workspace, &WorkspaceSocket::workspaceChanged, &w, &MainWindow::refreshWorkspace);
     w.show();
 
     //wake up window
-    symphytumApp.setActivationWindow(&w);
+    app.setActivationWindow(&w);
 
-    return symphytumApp.exec();
+    return app.exec();
 }

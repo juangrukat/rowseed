@@ -10,19 +10,27 @@
 #include "../components/databasemanager.h"
 #include "../components/metadataengine.h"
 #include "../utils/metadatapropertiesparser.h"
+#include "../utils/formwidgetvalidator.h"
+#include "../utils/formulaevaluator.h"
+#include "../utils/cascadechoices.h"
 #include "../components/alarmmanager.h"
-#include "../components/sync_framework/syncsession.h"
+#include "../components/filemanager.h"
 
+#include <QtSql/QSqlQuery>
 #include <QtSql/QSqlRecord>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocale>
 
 
 //-----------------------------------------------------------------------------
 // Public
 //-----------------------------------------------------------------------------
 
-StandardModel::StandardModel(MetadataEngine *meta, QObject *parent) :
+StandardModel::StandardModel(MetadataEngine *meta, int collectionId, QObject *parent) :
     QSqlTableModel(parent, DatabaseManager::getInstance().getDatabase()),
-    m_metadataEngine(meta)
+    m_metadataEngine(meta), m_collectionId(collectionId)
 {
     //save data to db immediately after change
     setEditStrategy(QSqlTableModel::OnFieldChange);
@@ -89,6 +97,37 @@ void StandardModel::addRecord()
         }
             break;
         default:
+        {
+            MetadataPropertiesParser eParser(m_metadataEngine->getFieldProperties(
+                                                 MetadataEngine::EditProperty, i, m_collectionId));
+            QString def = eParser.getValue("defaultValue");
+            def.replace("\\colon", ":").replace("\\semicolon", ";");
+            if (eParser.getValue("autoInc") == "1") {
+                QSqlQuery maxQuery(DatabaseManager::getInstance().getDatabase());
+                const QString tbl = m_metadataEngine->getTableName(m_collectionId);
+                if (m_metadataEngine->getFieldType(i, m_collectionId) == MetadataEngine::NumericType) {
+                    int nextNum = 1;
+                    if (maxQuery.exec(QString("SELECT MAX(CAST(\"%1\" AS INTEGER)) FROM \"%2\"").arg(i).arg(tbl))
+                            && maxQuery.next() && !maxQuery.isNull(0)) {
+                        nextNum = maxQuery.value(0).toInt() + 1;
+                    }
+                    newRecord.setValue(i, nextNum);
+                } else {
+                    int nextNum = 1;
+                    if (maxQuery.exec(QString("SELECT COUNT(*) FROM \"%1\"").arg(tbl)) && maxQuery.next())
+                        nextNum = maxQuery.value(0).toInt() + 1;
+                    newRecord.setValue(i, def + QString("%1").arg(nextNum, 4, 10, QChar('0')));
+                }
+            } else if (!def.isEmpty()) {
+                if (m_metadataEngine->getFieldType(i, m_collectionId) == MetadataEngine::NumericType) {
+                    bool ok = false;
+                    double num = def.toDouble(&ok);
+                    newRecord.setValue(i, ok ? QVariant(num) : QVariant(def));
+                } else {
+                    newRecord.setValue(i, def);
+                }
+            }
+        }
             break;
         }
     }
@@ -105,11 +144,33 @@ void StandardModel::duplicateRecord(int row)
     //that need to be added later
     //in case of date fields with alarm property
     QHash<int, QDateTime> addToAlarmsTable;
+    QList<int> copiedAttachments;
+    FileManager attachments;
 
     for (int i = 1; i < original.count(); i++) { //starting by 1 because of _id
-        switch (m_metadataEngine->getFieldType(i)) {
+        switch (m_metadataEngine->getFieldType(i, m_collectionId)) {
+        case MetadataEngine::FilesType: {
+            const auto display = m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, i,
+                                                                       m_collectionId);
+            MetadataPropertiesParser properties(display);
+            if (properties.getValue("gallery") != "1" && properties.getValue("audio") != "1"
+                    && properties.getValue("video") != "1")
+                break;
+            QString ids;
+            for (const auto &source : original.value(i).toString().split(',', QString::SkipEmptyParts)) {
+                const int copy = attachments.copyLocalAttachment(source.toInt());
+                if (!copy) {
+                    for (int file : copiedAttachments)
+                        attachments.discardLocalAttachment(file);
+                    return;
+                }
+                copiedAttachments.append(copy);
+                ids += QString::number(copy) + ",";
+            }
+            duplicate.setValue(i, ids);
+            break;
+        }
         case MetadataEngine::ImageType:
-        case MetadataEngine::FilesType:
         case MetadataEngine::ModDateType:
             //don't duplicate (not supported)
             break;
@@ -127,7 +188,7 @@ void StandardModel::duplicateRecord(int row)
             if (index.isValid()) {
                 MetadataPropertiesParser parser(m_metadataEngine->getFieldProperties(
                                                     MetadataEngine::TriggerProperty,
-                                                    index.column()));
+                                                    index.column(), m_collectionId));
                 if (parser.size() > 0) {
                     if (parser.getValue("alarmOnDate") == "1") {
                         QDateTime d = index.data().toDateTime();
@@ -145,14 +206,18 @@ void StandardModel::duplicateRecord(int row)
         }
     }
 
-    insertRecord(-1, duplicate);
+    if (!insertRecord(-1, duplicate)) {
+        for (int file : copiedAttachments)
+            attachments.discardLocalAttachment(file);
+        return;
+    }
 
     //alarm property handler for date type fields
     //this is here because the last inserted record id is needed
     //add alarms if any (in case of date field type with alarm property)
     if (addToAlarmsTable.size()) {
         AlarmManager a(this);
-        int collectionId = m_metadataEngine->getCurrentCollectionId();
+        const int collectionId = m_collectionId;
         bool ok;
         //get last record id (the id of the just inserted record)
         int recordId = index(realRowCount() - 1, 0).data().toInt(&ok);
@@ -184,18 +249,131 @@ int StandardModel::realRowCount()
     return rowCount();
 }
 
-bool StandardModel::setData(const QModelIndex &index,
-                            const QVariant &value, int role)
+bool StandardModel::setData(const QModelIndex &index, const QVariant &value, int role)
 {
-    //avoid data changes on read-only mode
-    if (!SyncSession::IS_READ_ONLY) {
-        //set local data changed
-        SyncSession::LOCAL_DATA_CHANGED = true; //already set elsewhere (redundant)
-                                                //TODO: cleanup and decide if better to handle data change sets here
-                                                //or like it is now done redundantly on tableview and formview?
-
-        return QSqlTableModel::setData(index, value, role);
-    } else {
-        return false;
+    m_editError.clear();
+    const int field = index.column();
+    if (index.isValid() && field > 0 && role == Qt::EditRole && m_collectionId) {
+        const auto edit = m_metadataEngine->getFieldProperties(MetadataEngine::EditProperty, field, m_collectionId);
+        const auto type = m_metadataEngine->getFieldType(field, m_collectionId);
+        if (type == MetadataEngine::ComboboxType || FormWidgetValidator::isStrict(edit)) {
+            const auto display = m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, field, m_collectionId);
+            const auto reason = FormWidgetValidator::strictError(type, value, edit, display);
+            if (!reason.isEmpty()) {
+                m_editError = tr("%1: %2").arg(m_metadataEngine->getFieldName(field, m_collectionId), reason);
+                return false;
+            }
+        }
     }
+    const bool saved = QSqlTableModel::setData(index, value, role);
+    if (saved && index.isValid() && field > 0 && role == Qt::EditRole && m_collectionId)
+        recalculateRow(index.row());
+    return saved;
+}
+
+void StandardModel::recalculateRow(int row)
+{
+    if (row < 0 || !m_collectionId)
+        return;
+    const int count = m_metadataEngine->getFieldCount(m_collectionId);
+    QList<QPair<int, QString>> calcCols;
+    QHash<QString, QVariant> values;
+    for (int col = 1; col < count; ++col) {
+        const QString name = m_metadataEngine->getFieldName(col, m_collectionId).trimmed().toLower();
+        values.insert(name, data(index(row, col)));
+        if (m_metadataEngine->getFieldType(col, m_collectionId) == MetadataEngine::TextType) {
+            MetadataPropertiesParser disp(m_metadataEngine->getFieldProperties(
+                                              MetadataEngine::DisplayProperty, col, m_collectionId));
+            if (disp.getValue("calc") == "1") {
+                QString formula = disp.getValue("formula");
+                formula.replace("\\colon", ":").replace("\\semicolon", ";");
+                if (!formula.isEmpty())
+                    calcCols.append({col, formula});
+            }
+        }
+    }
+    if (calcCols.isEmpty())
+        return;
+    for (const auto &entry : calcCols) {
+        const QString computed = FormulaEvaluator::evaluate(entry.second, values);
+        const QModelIndex target = index(row, entry.first);
+        if (data(target).toString() != computed) {
+            QSqlTableModel::setData(target, computed, Qt::EditRole);
+            values.insert(m_metadataEngine->getFieldName(entry.first, m_collectionId).trimmed().toLower(), computed);
+        }
+    }
+}
+
+QString StandardModel::searchFilter(int collection, const QString &query)
+{
+    if (query.isEmpty())
+        return {};
+
+    if (query.startsWith("smart:")) {
+        const auto doc = QJsonDocument::fromJson(query.mid(6).toUtf8());
+        if (!doc.isObject())
+            return {};
+        const auto obj = doc.object();
+        const QString joiner = obj.value("match").toString() == "OR" ? " OR " : " AND ";
+        const int fieldCount = MetadataEngine::getInstance().getFieldCount(collection);
+        QStringList clauses;
+        for (const auto &entry : obj.value("rules").toArray()) {
+            const auto r = entry.toObject();
+            const int col = r.value("col").toInt();
+            if (col < 1 || col >= fieldCount)
+                continue;
+            const QString op = r.value("op").toString();
+            const QString val = r.value("val").toString();
+            const QString esc = QString(val).replace("'", "''");
+            const QString colIdent = QString("\"%1\"").arg(col);
+            if (op == "contains")
+                clauses.append(QString("%1 LIKE '%%2%'").arg(colIdent, esc));
+            else if (op == "not_contains")
+                clauses.append(QString("(%1 IS NULL OR %1 NOT LIKE '%%2%')").arg(colIdent, esc));
+            else if (op == "eq")
+                clauses.append(QString("LOWER(CAST(%1 AS TEXT)) = LOWER('%2')").arg(colIdent, esc));
+            else if (op == "neq")
+                clauses.append(QString("(%1 IS NULL OR LOWER(CAST(%1 AS TEXT)) != LOWER('%2'))").arg(colIdent, esc));
+            else if (op == "gt" || op == "gte" || op == "lt" || op == "lte") {
+                const QString sqlOp = op == "gt" ? ">" : op == "gte" ? ">=" : op == "lt" ? "<" : "<=";
+                bool ok = false;
+                const double num = val.toDouble(&ok);
+                if (ok)
+                    clauses.append(QString("CAST(%1 AS REAL) %2 %3").arg(colIdent, sqlOp).arg(num));
+                else
+                    clauses.append(QString("CAST(%1 AS TEXT) %2 '%3'").arg(colIdent, sqlOp, esc));
+            } else if (op == "empty")
+                clauses.append(QString("(%1 IS NULL OR TRIM(CAST(%1 AS TEXT)) = '')").arg(colIdent));
+            else if (op == "not_empty")
+                clauses.append(QString("(%1 IS NOT NULL AND TRIM(CAST(%1 AS TEXT)) != '')").arg(colIdent));
+        }
+        return clauses.isEmpty() ? QString() : clauses.join(joiner);
+    }
+
+    QString term = query;
+    if (QLocale().decimalPoint() == ',')
+        term.replace(',', '.');
+    const QString escaped = QString(term).replace("'", "''");
+
+    auto &metadata = MetadataEngine::getInstance();
+    QStringList matches;
+    const int count = metadata.getFieldCount(collection);
+    for (int column = 1; column < count; ++column) {
+        const auto type = metadata.getFieldType(column, collection);
+        if (type == MetadataEngine::ComboboxType) {
+            const auto display = metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection);
+            QStringList ids;
+            const auto labels = CascadeChoices::paths(CascadeChoices::tree(display));
+            for (auto it = labels.cbegin(); it != labels.cend(); ++it) {
+                if (it.value().contains(term, Qt::CaseInsensitive))
+                    ids.append("'" + QString(it.key()).replace("'", "''") + "'");
+            }
+            if (!ids.isEmpty())
+                matches.append(QString("\"%1\" IN (%2)").arg(column).arg(ids.join(',')));
+        } else if (type == MetadataEngine::TextType || type == MetadataEngine::NumericType ||
+                   type == MetadataEngine::EmailTextType || type == MetadataEngine::URLTextType) {
+            matches.append(QString("\"%1\" LIKE '%%2%'").arg(column).arg(escaped));
+        }
+    }
+    return matches.isEmpty() ? QString("0") : matches.join(" OR ");
 }

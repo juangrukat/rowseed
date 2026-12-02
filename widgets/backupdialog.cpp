@@ -124,7 +124,7 @@ void BackupDialog::exportBrowseButtonClicked()
 {
     QString fileName = QFileDialog::getSaveFileName(this, tr("Save File"),
                                                     ui->exportDestLineEdit->text(),
-                                                    tr("Symphytum Backup(*.syb)"));
+                                                    tr("Rowseed Backup (*.syb)"));
     if (fileName.isEmpty())
         return;
     if (!fileName.contains(".syb"))
@@ -138,7 +138,7 @@ void BackupDialog::importBrowseButtonClicked()
                 QStandardPaths::DocumentsLocation).at(0);
     QString fileName = QFileDialog::getOpenFileName(this, tr("Open File"),
                                                     documentsDir,
-                                                    tr("Symphytum Backup(*.syb)"));
+                                                    tr("Rowseed Backup (*.syb)"));
     if (fileName.isEmpty())
         return;
     ui->importDestLineEdit->setText(fileName);

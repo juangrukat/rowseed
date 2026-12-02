@@ -42,6 +42,13 @@ void FilesFieldWizard::getFieldProperties(QString &displayProperties,
                                           QString &editProperties,
                                           QString &triggerProperties)
 {
+    if (m_audio)
+        displayProperties.append("audio:1;");
+    if (m_gallery)
+        displayProperties.append("gallery:1;");
+    if (m_video)
+        displayProperties.append("video:1;");
+
     //create display properties metadata string
     if (ui->fileTypeCheckBox->isChecked())
         displayProperties.append("showFileType:1;");
