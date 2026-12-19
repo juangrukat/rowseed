@@ -10,8 +10,8 @@
 #include "../../widgets/mainwindow.h"
 #include "../../components/undocommands.h"
 
-#include <QtWidgets/QUndoStack>
-#include <QtWidgets/QUndoCommand>
+#include <QUndoStack>
+#include <QUndoCommand>
 #include <QtWidgets/QLineEdit>
 
 

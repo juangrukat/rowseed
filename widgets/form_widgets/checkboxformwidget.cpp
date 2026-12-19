@@ -26,6 +26,7 @@ CheckboxFormWidget::CheckboxFormWidget(QWidget *parent) :
 {
     m_mainLayout = new QVBoxLayout(this);
     m_checkbox = new QCheckBox(this);
+    m_checkbox->setObjectName("formCheckbox");
 
     m_mainLayout->addStretch();
     m_mainLayout->addWidget(m_checkbox);
@@ -44,6 +45,7 @@ CheckboxFormWidget::CheckboxFormWidget(QWidget *parent) :
 void CheckboxFormWidget::setFieldName(const QString &name)
 {
     m_checkbox->setText(name);
+    m_checkbox->setToolTip(name.toHtmlEscaped());
 }
 
 QString CheckboxFormWidget::getFieldName() const

@@ -100,7 +100,7 @@ void ComboboxFormWidget::setData(const QVariant &data)
         return;
     }
     if (m_multiSelect && m_tagsButton) {
-        const auto parts = data.toString().split(',', QString::SkipEmptyParts);
+        const auto parts = data.toString().split(',', Qt::SkipEmptyParts);
         QSet<int> selected;
         for (const QString &p : parts) {
             bool ok = false;
@@ -165,7 +165,7 @@ void ComboboxFormWidget::loadMetadataDisplayProperties(const QString &metadata)
 
     //load items
     v = parser.getValue("items");
-    m_itemNameList = v.split(',', QString::SkipEmptyParts);
+    m_itemNameList = v.split(',', Qt::SkipEmptyParts);
     QStringList decodedItems;
     for (QString s : m_itemNameList) {
         s.replace("\\comma", ",");
@@ -275,7 +275,7 @@ void ComboboxFormWidget::updateStyleSheet()
     //generate style
     style.append(
                 "QLabel {"
-                "color: palette(mid); font-size: 11px; font-weight: 600;"
+                "color: palette(mid); font-size: 12px; font-weight: 600;"
                 );
     if (m_markEmpty && (m_comboBox->currentIndex() == -1)) {
         style.append(

@@ -1,7 +1,7 @@
 # Rowseed cross-platform build Makefile (macOS & Linux)
 # Windows users: run scripts/build-windows.ps1 in PowerShell.
 
-QMAKE ?= $(shell command -v qmake-qt5 || command -v qmake5 || command -v qmake)
+QMAKE ?= $(shell command -v qmake6 || command -v qmake-qt5 || command -v qmake5 || command -v qmake)
 JOBS  ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 BUILD_DIR ?= build
 PREFIX ?= /usr/local
@@ -11,7 +11,7 @@ INSTALL_APP_DIR ?= $(HOME)/Applications
 
 help:
 	@echo "Rowseed build targets:"
-	@echo "  make macos      Build & bundle macOS Rowseed.app (set QMAKE=/path/to/qt5/bin/qmake if Qt 6 is default)"
+	@echo "  make macos      Build & bundle macOS Rowseed.app (Qt 6 preferred)"
 	@echo "  make linux      Build Linux release binary in $(BUILD_DIR)/linux/rowseed"
 	@echo "  make test       Build and run all Qt Test suites (offscreen)"
 	@echo "  make test-asan  Build and run all Qt Test suites with ASan + UBSan"

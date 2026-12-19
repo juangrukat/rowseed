@@ -6,6 +6,7 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QStandardPaths>
 #include "printdialog.h"
 #include "ui_printdialog.h"
 
@@ -596,7 +597,7 @@ QString PrintDialog::comboboxTypeItemHtml(const QVariant &data, int fieldId)
 
         //load items from display properties
         QStringList items = parser.getValue("items")
-                .split(',', QString::SkipEmptyParts);
+                .split(',', Qt::SkipEmptyParts);
 
         //handle default
         v = parser.getValue("default");
@@ -688,7 +689,7 @@ QString PrintDialog::imageTypeItemHtml(const QVariant &data, int fieldId)
 
 QString PrintDialog::filesTypeItemHtml(const QVariant &data, int fieldId)
 {
-    auto ids = data.toString().split(',', QString::SkipEmptyParts);
+    auto ids = data.toString().split(',', Qt::SkipEmptyParts);
     MetadataPropertiesParser display(m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty,
                                                                            fieldId, m_collectionId));
     if (display.getValue("gallery") == "1") {

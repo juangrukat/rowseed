@@ -7,99 +7,69 @@
 //-----------------------------------------------------------------------------
 
 #include "emptyformwidget.h"
-#include "ui_emptyformwidget.h"
-#include "../../widgets/mainwindow.h"
+#include "../../widgets/workspaceicons.h"
 
-#include <QApplication>
-#include <QHBoxLayout>
-#include <QPushButton>
+#include <QAction>
+#include <QLabel>
+#include <QToolButton>
 #include <QVBoxLayout>
 
-
-//-----------------------------------------------------------------------------
-// Public
-//-----------------------------------------------------------------------------
-
-EmptyFormWidget::EmptyFormWidget(QWidget *parent) :
-    QWidget(parent),
-    ui(new Ui::EmptyFormWidget)
+EmptyFormWidget::EmptyFormWidget(QWidget *parent) : QWidget(parent)
 {
-    ui->setupUi(this);
-
-    auto *actionsRow = new QHBoxLayout;
-    actionsRow->addStretch();
-    m_templateButton = new QPushButton(tr("Start from a Template"), this);
-    m_templateButton->setDefault(true);
-    m_importButton = new QPushButton(tr("Import CSV..."), this);
-    m_newRecordButton = new QPushButton(tr("+ New Record"), this);
-    m_newRecordButton->setDefault(true);
-    actionsRow->addWidget(m_templateButton);
-    actionsRow->addWidget(m_importButton);
-    actionsRow->addWidget(m_newRecordButton);
-    actionsRow->addStretch();
-
-    if (auto *vbox = qobject_cast<QVBoxLayout *>(layout()))
-        vbox->insertLayout(qMax(0, vbox->count() - 1), actionsRow);
-
-    auto findMainWindow = []() -> MainWindow * {
-        for (QWidget *w : QApplication::topLevelWidgets()) {
-            if (auto *mw = qobject_cast<MainWindow *>(w))
-                return mw;
-        }
-        return nullptr;
-    };
-    connect(m_templateButton, &QPushButton::clicked, this, [findMainWindow] {
-        if (auto *mw = findMainWindow())
-            QMetaObject::invokeMethod(mw, "newCollectionFromTemplate", Qt::QueuedConnection);
-    });
-    connect(m_importButton, &QPushButton::clicked, this, [findMainWindow] {
-        if (auto *mw = findMainWindow())
-            QMetaObject::invokeMethod(mw, "importActionTriggered", Qt::QueuedConnection);
-    });
-    connect(m_newRecordButton, &QPushButton::clicked, this, [findMainWindow] {
-        if (auto *mw = findMainWindow())
-            QMetaObject::invokeMethod(mw, "newRecordActionTriggered", Qt::QueuedConnection);
-    });
-}
-
-EmptyFormWidget::~EmptyFormWidget()
-{
-    delete ui;
-}
-
-void EmptyFormWidget::setState(State s)
-{
-    bool recordMissing, fieldMissing, collectionMissing, modelMissing;
-    recordMissing = fieldMissing = collectionMissing = modelMissing = false;
-
-    switch (s) {
-    case AllMissing:
-        collectionMissing = fieldMissing = recordMissing = true;
-        break;
-    case FieldMissing:
-        fieldMissing = recordMissing = true;
-        break;
-    case RecordMissing:
-        recordMissing = true;
-        break;
-    case MissingModel:
-        modelMissing = true;
+    setObjectName("emptyForm");
+    setAutoFillBackground(true);
+    setBackgroundRole(QPalette::Base);
+    auto *layout = new QVBoxLayout(this);
+    layout->setSpacing(10);
+    layout->addStretch();
+    m_icon = new QLabel(this);
+    m_title = new QLabel(this);
+    m_title->setObjectName("emptyTitle");
+    m_hint = new QLabel(this);
+    m_hint->setWordWrap(true);
+    m_hint->setAlignment(Qt::AlignCenter);
+    layout->addWidget(m_icon, 0, Qt::AlignCenter);
+    layout->addWidget(m_title, 0, Qt::AlignCenter);
+    layout->addWidget(m_hint);
+    layout->addSpacing(12);
+    for (auto **button : {&m_template, &m_blank, &m_import, &m_field, &m_record}) {
+        *button = new QToolButton(this);
+        (*button)->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        (*button)->setFocusPolicy(Qt::StrongFocus);
+        layout->addWidget(*button, 0, Qt::AlignCenter);
     }
+    layout->addStretch();
+    for (auto *button : {m_template, m_field, m_record})
+        button->setObjectName("primaryAction");
+    setState(AllMissing);
+}
 
-    ui->noCollectionIcon->setVisible(collectionMissing);
-    ui->noCollectionLabel->setVisible(collectionMissing);
-    ui->noFieldIcon->setVisible(fieldMissing);
-    ui->noFieldLabel->setVisible(fieldMissing);
-    ui->noRecordIcon->setVisible(recordMissing);
-    ui->noRecordLabel->setVisible(recordMissing);
+void EmptyFormWidget::setActions(QAction *fromTemplate, QAction *blank, QAction *importAction,
+                                 QAction *field, QAction *record)
+{
+    m_template->setDefaultAction(fromTemplate);
+    m_blank->setDefaultAction(blank);
+    m_import->setDefaultAction(importAction);
+    m_field->setDefaultAction(field);
+    m_record->setDefaultAction(record);
+    setState(m_state);
+}
 
-    if (modelMissing)
-        ui->label->hide();
-    else
-        ui->label->show();
-
-    const bool showStarter = (s == AllMissing || s == MissingModel);
-    m_templateButton->setVisible(showStarter);
-    m_importButton->setVisible(showStarter);
-    m_newRecordButton->setVisible(s == RecordMissing);
+void EmptyFormWidget::setState(State state)
+{
+    m_state = state;
+    const bool start = state == AllMissing || state == MissingModel;
+    const bool field = state == FieldMissing;
+    const auto icon = start ? "dashboard_customize" : field ? "add_box" : "note_add";
+    m_icon->setPixmap(WorkspaceIcons::material(icon).pixmap(48, 48));
+    m_title->setText(start ? tr("Welcome to Rowseed") :
+                     field ? tr("Add your first field") : tr("Add your first record"));
+    m_hint->setText(start ? tr("Start with a template, a blank collection or a CSV file.") :
+                    field ? tr("Start with a field like Name or Title to identify each record.") :
+                            tr("Your fields are ready for data."));
+    m_template->setVisible(start);
+    m_blank->setVisible(start);
+    m_import->setVisible(start);
+    m_record->setVisible(state == RecordMissing);
+    m_field->setVisible(field);
 }

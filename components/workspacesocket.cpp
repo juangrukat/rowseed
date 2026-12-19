@@ -94,7 +94,7 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                         "create_collection", "rename_collection", "delete_collection",
                         "add_field", "modify_field", "delete_field",
                         "apply_form", "insert_record", "update_record", "delete_record",
-                        "attach_files", "query_sql"
+                        "attach_files", "query_sql", "save_link"
                     };
                     if (writeMethods.contains(method))
                         emit preparingWrite();

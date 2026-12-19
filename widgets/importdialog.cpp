@@ -6,6 +6,9 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QTextCodec>
+#include "../utils/csvreader.h"
+#include <QStandardPaths>
 #include "importdialog.h"
 #include "ui_importdialog.h"
 
@@ -123,10 +126,13 @@ void ImportDialog::importCSVButtonClicked()
     else if (ui->separatorCombo->currentIndex() == 1)
         separator = ';';
 
-    //init embedded escape
-    QChar embeddedEscape('"');
-
     //open file and set encoding
+    const auto *codec = QTextCodec::codecForName(ui->encodingCombo->currentData().toByteArray());
+    if (!codec) {
+        QMessageBox::warning(this, tr("CSV encoding"), tr("This text encoding is unavailable. Choose another encoding."));
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
     QFile fileCvs(fileName);
     if (!fileCvs.open(QFile::ReadOnly)) {
         QMessageBox::critical(this, QObject::tr("Error in CSV import"),
@@ -134,19 +140,22 @@ void ImportDialog::importCSVButtonClicked()
         reject();
         return;
     }
-    QTextStream in(&fileCvs);
-    in.setCodec(ui->encodingCombo->itemData(
-                    ui->encodingCombo->currentIndex())
-                .toString().toStdString().c_str());
+    const auto bytes = fileCvs.readAll();
+    QTextCodec::ConverterState state;
+    QString decoded = codec->toUnicode(bytes.constData(), bytes.size(), &state);
+    if (fileCvs.error() != QFile::NoError || state.invalidChars || state.remainingChars) {
+        QMessageBox::warning(this, tr("CSV import"), tr("Could not read the entire file. Check its encoding."));
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
+    QTextStream in(&decoded, QIODevice::ReadOnly);
 
     //import
     QSqlDatabase db = DatabaseManager::getInstance().getDatabase();
     QSqlQuery query(db);
 
     //import header to generate columns
-    QStringList headers = parseCSVLine(readCSVLine(&in, embeddedEscape),
-                                       separator,
-                                       embeddedEscape);
+    const auto headers = CsvReader::row(in, separator);
     if (headers.isEmpty()) {
         QMessageBox::critical(this, QObject::tr("Error in CSV import"),
                               QObject::tr("Invalid CSV file!"));
@@ -158,9 +167,14 @@ void ImportDialog::importCSVButtonClicked()
     //read all rows so we can auto-detect column types and let the user confirm
     QVector<QStringList> allRows;
     while (!in.atEnd()) {
-        QStringList row = parseCSVLine(readCSVLine(&in, embeddedEscape), separator, embeddedEscape);
-        if (row.size() == headers.size())
-            allRows.append(row);
+        const auto row = CsvReader::row(in, separator);
+        if (row.size() != headers.size()) {
+            QMessageBox::warning(this, tr("CSV import"),
+                                 tr("Check quotes and column count in record %1. Nothing was imported.").arg(allRows.size()+2));
+            ui->stackedWidget->setCurrentIndex(1);
+            return;
+        }
+        allRows.append(row);
     }
     fileCvs.close();
 
@@ -414,70 +428,10 @@ void ImportDialog::initUiCSV()
     int defaultCodec = 0;
 #if defined(Q_OS_WIN)
     defaultCodec = 1;
-#elif defined(Q_OS_OSX)
+#elif defined(Q_OS_MACOS)
     defaultCodec = 2;
 #elif defined(Q_OS_LINUX)
     defaultCodec = 0;
 #endif
     ui->encodingCombo->setCurrentIndex(defaultCodec);
-}
-
-QString ImportDialog::readCSVLine(QTextStream *in,
-                                  const QChar &embeddedEscape)
-{
-    QString line = in->readLine();
-
-    //if double-quote (ex. for embeddedEscape) count is odd
-    //ignore line break, because of embeddedEscape (part of data)
-    if (line.count(embeddedEscape) % 2) {
-        do { //read next line until even again, meaning end of line
-            line.append("\n"); //newline is part of data
-            line.append(in->readLine());
-        } while (line.count(embeddedEscape) % 2);
-    }
-
-    return line;
-}
-
-QStringList ImportDialog::parseCSVLine(const QString &csvData,
-                                       const QChar &separator,
-                                       const QChar &embeddedEscape)
-{
-    QStringList fields;
-
-    QString tmpField;
-    bool escapeNext = false;
-    int size = csvData.size();
-    QChar c;
-    for (int i = 0; i < size; i++) {
-        c = csvData.at(i);
-
-        if (c == embeddedEscape) { // ex. double-quote found
-            if ((i + 1) < size) { //if has next
-                if (csvData.at(i+1) != embeddedEscape) { //single -> escape
-                    escapeNext = !escapeNext; //invert escape status
-                } else { //double -> double-quote escape, add it
-                    tmpField.append(embeddedEscape);
-                    i++; //increment since next was already parsed 2 * " = single "
-                }
-            }
-        } else if (c == separator) {
-            if (escapeNext) { //separator in a doube-quoted string, escape
-                tmpField.append(separator);
-            } else { //terminate field
-                fields.append(tmpField);
-                escapeNext = false;
-                tmpField.clear();
-            }
-        } else { //alphanum -> add
-            tmpField.append(c);
-        }
-    }
-    //add last field when last field empty (last char separator)
-    //or end of line without separator
-    if ((c == separator) || (!tmpField.isEmpty())) {
-        fields.append(tmpField);
-    }
-
-    return fields;
 }

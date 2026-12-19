@@ -28,8 +28,8 @@
 #include <QtWidgets/QComboBox>
 #include <QtCore/QLocale>
 #include <QtWidgets/QMessageBox>
-#include <QtWidgets/QUndoCommand>
-#include <QtWidgets/QUndoStack>
+#include <QUndoCommand>
+#include <QUndoStack>
 #include <QtWidgets/QApplication>
 #include <QtGui/QPixmap>
 #include <QtGui/QPainter>
@@ -136,7 +136,7 @@ QWidget* TableViewDelegate::createEditor(QWidget *parent, const QStyleOptionView
     {
         //on OS X checkbox editors are not clickable (only with spacebar)
         //this is a bug, so here we use QComboBox instead of QCheckbox
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
         QComboBox *c = new QComboBox(parent);
         c->addItem(tr("No"));
         c->addItem(tr("Yes"));
@@ -144,7 +144,7 @@ QWidget* TableViewDelegate::createEditor(QWidget *parent, const QStyleOptionView
 #else
         e = new QCheckBox(parent);
 
-#endif // Q_OS_OSX
+#endif // Q_OS_MACOS
     }
         break;
     case MetadataEngine::ComboboxType:
@@ -162,7 +162,7 @@ QWidget* TableViewDelegate::createEditor(QWidget *parent, const QStyleOptionView
         MetadataPropertiesParser displayParser(displayProperties);
         if (displayProperties.size()) {
             QStringList items = displayParser.getValue("items")
-                    .split(',', QString::SkipEmptyParts);
+                    .split(',', Qt::SkipEmptyParts);
             foreach (QString s, items) {
                 //replace some escape codes
                 s.replace("\\comma", ",");
@@ -337,7 +337,7 @@ void TableViewDelegate::updateEditorGeometry(QWidget *editor,
         //is drawn at the wrong position here we use QComboBox instead of QCheckbox
         //to match better the simple text display instead of the checkbox display
         //see paintCheckboxType()
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
         editor->setGeometry(option.rect);
 #else
         //center checkbox
@@ -347,7 +347,7 @@ void TableViewDelegate::updateEditorGeometry(QWidget *editor,
         checkboxstyle.rect.setLeft(option.rect.x() +
                                    option.rect.width()/2 - checkbox_rect.width()/2);
         editor->setGeometry(checkboxstyle.rect);
-#endif // Q_OS_OSX
+#endif // Q_OS_MACOS
     }
         break;
     default:
@@ -420,7 +420,7 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
         //is drawn at the wrong position here we use QComboBox instead of QCheckbox
         //to match better the simple text display instead of the checkbox display
         //see paintCheckboxType()
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
         QComboBox *c;
         c = qobject_cast<QComboBox*>(editor);
         if (c) {
@@ -434,7 +434,7 @@ void TableViewDelegate::setModelData(QWidget *editor, QAbstractItemModel *model,
         c = qobject_cast<QCheckBox*>(editor);
         if (c)
             data = ((int) c->isChecked());
-#endif // Q_OS_OSX
+#endif // Q_OS_MACOS
     }
         break;
     case MetadataEngine::ComboboxType:
@@ -703,7 +703,7 @@ void TableViewDelegate::paintCheckboxType(QPainter *painter,
 {
     bool checked = index.model()->data(index).toInt();
 
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     //there is a bug in Qt 5.6 for OS X where the checkbox position is wrong
     //so instead on OS X use a simple combobox yes/no display as a workaround
     QString dataString = checked ? tr("Yes") : tr("No");
@@ -724,7 +724,7 @@ void TableViewDelegate::paintCheckboxType(QPainter *painter,
         checkboxstyle.state = QStyle::State_Off|QStyle::State_Enabled;
 
     QApplication::style()->drawControl(QStyle::CE_CheckBox, &checkboxstyle, painter);
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
 }
 
 void TableViewDelegate::paintComboboxType(QPainter *painter,
@@ -760,14 +760,14 @@ void TableViewDelegate::paintComboboxType(QPainter *painter,
 
         //load items from display properties
         QStringList items = parser.getValue("items")
-                .split(',', QString::SkipEmptyParts);
+                .split(',', Qt::SkipEmptyParts);
         const bool multiSelect = parser.getValue("multiSelect") == "1";
         const bool colorCoded = parser.getValue("colorCoded") == "1";
 
         if (multiSelect) {
             QStringList labels;
             int firstIdx = -1;
-            for (const QString &part : index.data().toString().split(',', QString::SkipEmptyParts)) {
+            for (const QString &part : index.data().toString().split(',', Qt::SkipEmptyParts)) {
                 bool ok = false;
                 int idx = part.trimmed().toInt(&ok);
                 if (ok && idx >= 0 && idx < items.size()) {
@@ -873,14 +873,14 @@ void TableViewDelegate::paintProgressType(QPainter *painter,
 
     progressBarOption.state = QStyle::State_Enabled;
     progressBarOption.direction = QApplication::layoutDirection();
-    progressBarOption.fontMetrics = QApplication::fontMetrics();
+    progressBarOption.fontMetrics = QFontMetrics(QApplication::font());
     progressBarOption.minimum = 0;
     progressBarOption.maximum = max;
     progressBarOption.textAlignment = Qt::AlignCenter;
     progressBarOption.textVisible = true;
     progressBarOption.progress = value;
     int progressPercent = ((double) value) / ((double) max) * 100.0;
-    progressBarOption.text = QString().sprintf("%d%%", progressPercent);
+    progressBarOption.text = QString::number(progressPercent) + "%";
 
     QApplication::style()->drawControl(QStyle::CE_ProgressBar, &progressBarOption, painter);
 }
@@ -957,7 +957,7 @@ void TableViewDelegate::paintFilesType(QPainter *painter,
     QString dataString = index.data().toString();
     QStyleOptionViewItem opt(option);
 
-    const auto files = dataString.split(',', QString::SkipEmptyParts);
+    const auto files = dataString.split(',', Qt::SkipEmptyParts);
     const int fileCount = files.size();
     MetadataPropertiesParser display(m_metadataEngine->getFieldProperties(
                                          MetadataEngine::DisplayProperty, index.column()));
@@ -1056,7 +1056,7 @@ void TableViewDelegate::setCheckboxTypeEditorData(QWidget *editor,
     //is drawn at the wrong position here we use QComboBox instead of QCheckbox
     //to match better the simple text display instead of the checkbox display
     //see paintCheckboxType()
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     QComboBox *comboBox;
     comboBox = qobject_cast<QComboBox*>(editor);
     if (comboBox) {
@@ -1070,7 +1070,7 @@ void TableViewDelegate::setCheckboxTypeEditorData(QWidget *editor,
 
     checkBox = qobject_cast<QCheckBox*>(editor);
     if (checkBox) checkBox->setChecked(index.data().toInt());
-#endif // Q_OS_OSX
+#endif // Q_OS_MACOS
 }
 
 void TableViewDelegate::setComboboxTypeEditorData(QWidget *editor,

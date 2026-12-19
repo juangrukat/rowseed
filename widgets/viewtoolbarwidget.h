@@ -110,16 +110,14 @@ private:
     QHBoxLayout *m_mainLayout;
     QHBoxLayout *m_frameLayout;
     QHBoxLayout *m_recordLayout;
-    QHBoxLayout *m_fieldLayout;
     QHBoxLayout *m_viewModeLayout;
     QHBoxLayout *m_navLayout;
     QFrame *m_mainFrame;
     QToolButton *m_newRecordButton;
     QToolButton *m_duplicateRecordButton;
     QToolButton *m_deleteRecordButton;
-    QToolButton *m_newFieldButton;
-    QToolButton *m_duplicateFieldButton;
-    QToolButton *m_deleteFieldButton;
+    QToolButton *m_fields;
+    QToolButton *m_filterButton;
     QToolButton *m_previousRecordButton;
     QToolButton *m_nextRecordButton;
     QPushButton *m_formViewButton;

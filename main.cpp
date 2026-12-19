@@ -48,8 +48,10 @@ int main(int argc, char *argv[])
     //enable high DPI scaling on Windows and Linux
     //NOTE: don't move, must be called before QApplication initialization
     //or it won't work at all
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+#endif
 
     QtSingleApplication app("rowseed", argc, argv);
     app.setApplicationName(DefinitionHolder::SETTINGS_NAME);

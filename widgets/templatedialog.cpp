@@ -6,6 +6,7 @@
 #include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QJsonObject>
+#include <QMessageBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -152,6 +153,21 @@ QVector<CollectionTemplate> builtInTemplates()
                 {"Receipts", F::FilesType, "gallery:1;", {}, {}, QRect(0, 3, 1, 2)},
                 {"Notes", F::TextType, {}, {}, {}, QRect(1, 3, 2, 2)}
             }
+        },
+        {
+            "Visual Library",
+            "Collect images, documents, links and ideas. Browse cards, tag items and rate your favorites.",
+            "collections",
+            {
+                {"Title", F::TextType, {}, {}, {}, QRect(0, 0, 2, 1)},
+                {"Favorite", F::CheckboxType, {}, {}, {}, QRect(2, 0, 1, 1)},
+                {"Tags", F::TextType, {}, {}, {}, QRect(0, 1, 2, 1)},
+                {"Rating", F::ProgressType, "rating:1;max:5;", {}, {}, QRect(2, 1, 1, 1)},
+                {"Source", F::URLTextType, {}, {}, {}, QRect(0, 2, 3, 1)},
+                {"Preview", F::FilesType, "gallery:1;", {}, {}, QRect(0, 3, 2, 3)},
+                {"Files", F::FilesType, {}, {}, {}, QRect(2, 3, 1, 3)},
+                {"Notes", F::TextType, "markdown:1;", {}, {}, QRect(0, 6, 3, 2)}
+            }
         }
     };
 }
@@ -214,8 +230,32 @@ void TemplateDialog::createSelectedTemplate()
 
     m_createdId = MetadataEngine::getInstance().createCollection(name, tpl.fields);
     if (m_createdId > 0) {
-        CollectionPreferences::save(m_createdId, "icon", "collection",
-                                    QJsonObject{{"kind", "material"}, {"value", tpl.iconName}});
+        bool ok = CollectionPreferences::save(m_createdId, "form", "icon",
+                                              {{"kind", "material"}, {"value", tpl.iconName}});
+        if (tpl.name == "Visual Library") {
+            auto &meta = MetadataEngine::getInstance();
+            ok &= CollectionPreferences::save(m_createdId, "library", "fields",
+                    {{"title", meta.stableFieldId(m_createdId, 1)},
+                     {"favorite", meta.stableFieldId(m_createdId, 2)},
+                     {"tags", meta.stableFieldId(m_createdId, 3)},
+                     {"source", meta.stableFieldId(m_createdId, 5)},
+                     {"notes", meta.stableFieldId(m_createdId, 8)},
+                     {"preview", meta.stableFieldId(m_createdId, 6)},
+                     {"files", meta.stableFieldId(m_createdId, 7)}});
+            auto addView = [&](const QString &name, const QString &icon, const QString &query) {
+                ok &= CollectionPreferences::save(m_createdId, "search", name, {
+                    {"query", query}, {"mode", 2}, {"sort", 0}, {"descending", true},
+                    {"icon", QJsonObject{{"kind", "material"}, {"value", icon}}}});
+            };
+            addView(tr("All items"), "grid_view", {});
+            addView(tr("Favorites"), "favorite", R"(smart:{"match":"AND","rules":[{"col":2,"op":"eq","val":"1"}]})");
+            addView(tr("Untagged"), "label_off", R"(smart:{"match":"AND","rules":[{"col":3,"op":"empty"}]})");
+            addView(tr("Top rated"), "star", R"(smart:{"match":"AND","rules":[{"col":4,"op":"gte","val":"4"}]})");
+        }
+        if (!ok)
+            QMessageBox::warning(this, tr("Collection created"), tr("Some shortcuts could not be saved."));
         accept();
+    } else {
+        QMessageBox::warning(this, tr("New collection"), tr("Could not create this collection."));
     }
 }

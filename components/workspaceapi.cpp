@@ -1,4 +1,6 @@
 #include "workspaceapi.h"
+#include "collectionpreferences.h"
+#include <QUrl>
 
 #include "databasemanager.h"
 #include "filemanager.h"
@@ -185,7 +187,7 @@ QJsonObject describe(const Collection &collection)
         } else if (type == Field::ComboboxType) {
             field.insert("type", "choice");
             QJsonArray choices;
-            const auto items = MetadataPropertiesParser(display).getValue("items").split(',', QString::SkipEmptyParts);
+            const auto items = MetadataPropertiesParser(display).getValue("items").split(',', Qt::SkipEmptyParts);
             for (QString label : items) {
                 label.replace("\\comma", ",").replace("\\colon", ":").replace("\\semicolon", ";")
                         .replace("\\doublequote", "\"").replace("\\singlequote", "'");
@@ -446,7 +448,8 @@ Reply deleteField(const QSqlDatabase &db, const Collection &collection, const QJ
         return error("conflict", "The form changed. Read it again before deleting a field.");
 
     const int column = collection.columns.value(fieldId);
-    MetadataEngine::getInstance().deleteField(column, collection.id);
+    if (!MetadataEngine::getInstance().deleteField(column, collection.id))
+        return error("storage_error", "Could not remove the field.");
     auto details = describe(readCollection(db, collection.id));
     details.insert("deleted_field_id", fieldId);
     return result(details, collection.id);
@@ -698,7 +701,7 @@ Reply attachFiles(QSqlDatabase db, const Collection &collection, const QJsonObje
     if (type == Field::ImageType) {
         newValue = addedIds.first().toInt();
     } else {
-        QStringList combined = replace ? QStringList() : existing.split(',', QString::SkipEmptyParts);
+        QStringList combined = replace ? QStringList() : existing.split(',', Qt::SkipEmptyParts);
         combined.append(addedIds);
         newValue = combined.join(',');
     }
@@ -740,7 +743,9 @@ Reply exportCsv(const QSqlDatabase &db, const Collection &collection, const QJso
 
     auto &metadata = MetadataEngine::getInstance();
     QTextStream out(&file);
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
     out.setCodec("UTF-8");
+#endif
     QStringList headers;
     QList<int> columns;
     for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it) {
@@ -790,6 +795,64 @@ Reply querySql(QSqlDatabase db, const QJsonObject &args)
     return result({{"rows_affected", query.numRowsAffected()}}, 0, true);
 }
 
+// Use stable field IDs so reordering fields cannot send a URL into another column.
+// Older libraries recorded only the title, favorite and attachment roles.
+QJsonObject captureFields(const Collection &collection)
+{
+    const int id = collection.id;
+    const auto roles = CollectionPreferences::load(id, "library", "fields");
+    if (!roles.contains("title") || !roles.contains("preview"))
+        return {};
+    auto &meta = MetadataEngine::getInstance();
+    QJsonObject fields;
+    for (const QString &key : QStringList{"title", "source", "tags", "notes"}) {
+        const auto expected = key == "source" ? Field::URLTextType : Field::TextType;
+        for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it) {
+            if (meta.getFieldType(it.value(), id) != expected)
+                continue;
+            if (roles.contains(key) ? roles.value(key).toInt() == it.key() :
+                    meta.getFieldName(it.value(), id).compare(key, Qt::CaseInsensitive) == 0) {
+                if (fields.contains(key))
+                    return {};
+                fields.insert(key, it.key());
+            }
+        }
+    }
+    return fields.size() == 4 ? fields : QJsonObject();
+}
+
+QString captureTarget(const QSqlDatabase &db, const Collection &collection, const QJsonObject &fields)
+{
+    const QJsonArray identity{db.databaseName(), collection.table, collection.name, fields};
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                                                        QCryptographicHash::Sha256).toHex());
+}
+
+Reply saveLink(QSqlDatabase db, const Collection &collection, const QJsonObject &args)
+{
+    const auto fields = captureFields(collection);
+    if (fields.isEmpty() || args.value("target").toString() != captureTarget(db, collection, fields))
+        return error("stale_library", "Reopen the extension and choose a Visual Library.");
+    const QUrl url(args.value("url").toString(), QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty() ||
+            (url.scheme() != "https" && url.scheme() != "http"))
+        return error("invalid_url", "Choose an HTTP or HTTPS page without embedded credentials.");
+    QJsonObject values;
+    for (auto it = fields.begin(); it != fields.end(); ++it) {
+        const auto value = args.value(it.key() == "source" ? QString("url") : it.key());
+        if (value.isUndefined() && (it.key() == "tags" || it.key() == "notes"))
+            continue;
+        if (!value.isString() || value.toString().size() > 32768 ||
+                (it.key() == "title" && value.toString().trimmed().isEmpty()))
+            return error("invalid_value", "Enter a title and keep each field within 32,768 characters.");
+        values.insert(QString::number(it.value().toInt()), value);
+    }
+    const auto reply = writeRecord(db, collection, {{"values", values}}, false);
+    if (reply.body.contains("error"))
+        return reply;
+    return result({{"saved", true}}, collection.id);
+}
+
 } // namespace
 
 WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
@@ -802,6 +865,17 @@ WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
     if (!db.isOpen())
         return error("storage_error", "The workspace is unavailable.");
 
+    if (method == "list_libraries") {
+        QJsonArray items;
+        for (const auto &key : MetadataEngine::getInstance().getAllCollections()) {
+            const auto library = readCollection(db, key.toInt());
+            const auto fields = captureFields(library);
+            if (!fields.isEmpty())
+                items.append(QJsonObject{{"id", library.id}, {"name", library.name},
+                                         {"target", captureTarget(db, library, fields)}});
+        }
+        return result({{"libraries", items}});
+    }
     if (method == "list_collections") {
         QSqlQuery query(db);
         if (!query.exec("SELECT _id, name FROM collections WHERE type=1 ORDER BY c_order, _id"))
@@ -816,9 +890,11 @@ WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
     if (method == "query_sql")
         return querySql(db, args);
 
-    const auto collection = readCollection(db, args.value("collection_id").toInt());
+    const auto collection = readCollection(db, args.value(method == "save_link" ? "id" : "collection_id").toInt());
     if (!collection.id)
         return error("not_found", "The collection does not exist.");
+    if (method == "save_link")
+        return saveLink(db, collection, args);
     if (method == "describe_collection")
         return result(describe(collection));
     if (method == "rename_collection")

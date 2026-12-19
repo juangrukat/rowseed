@@ -56,6 +56,8 @@ public:
 
     /** Get the current row (record) */
     int getCurrentRow();
+    EmptyFormWidget *emptyForm() const { return m_emptyFormWidget; }
+    void setSearchTerm(const QString &term) { m_searchTerm = term; }
 
     /** Get the current column (field) */
     int getCurrentColumn();
@@ -379,6 +381,7 @@ private:
     ResizeDotWidget *m_horizontalResizeGrip; /**< A dot widget next to selcted widget to allow resizing */
     ResizeDotWidget *m_verticalResizeGrip;   /**< A dot widget next to selcted widget to allow resizing */
     bool m_isResizingFW; /**< Whether a FormWidget is being manually resized */
+    QString m_searchTerm;
     int m_currentRow; /**< The current row (item) that is active */
     int m_currentColumn; /**< The current column (field) that is active */
     MetadataEngine *m_metadataEngine; /**< Pointer to metadata engine instance */

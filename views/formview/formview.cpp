@@ -38,10 +38,10 @@
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QStatusBar>
 #include <QtGui/QContextMenuEvent>
-#include <QtWidgets/QAction>
+#include <QAction>
 #include <QtWidgets/QMenu>
-#include <QtWidgets/QUndoCommand>
-#include <QtWidgets/QUndoStack>
+#include <QUndoCommand>
+#include <QUndoStack>
 
 
 //-----------------------------------------------------------------------------
@@ -219,7 +219,7 @@ void FormView::navigateNextRecord()
     if (next >= model()->rowCount()) {
         if (model()->canFetchMore(QModelIndex())) {
             model()->fetchMore(QModelIndex());
-            hasNext = true;
+            hasNext = next < model()->rowCount();
         } else {
             hasNext = false;
         }
@@ -235,9 +235,9 @@ void FormView::navigateNextRecord()
     updateSelectionModel();
 
     //show current record number on status bar
-    MainWindow::getStatusBar()->showMessage(
-                tr("Record %1 of %2").arg(m_currentRow + 1)
-                .arg(model()->rowCount()));
+    if (auto *bar = MainWindow::getStatusBar())
+        bar->showMessage(model()->canFetchMore({}) ? tr("Record %1").arg(m_currentRow + 1)
+                         : tr("Record %1 of %2").arg(m_currentRow + 1).arg(model()->rowCount()));
 }
 
 void FormView::navigatePreviousRecord()
@@ -257,9 +257,9 @@ void FormView::navigatePreviousRecord()
     updateSelectionModel();
 
     //show current record number on status bar
-    MainWindow::getStatusBar()->showMessage(
-                tr("Record %1 of %2").arg(m_currentRow + 1)
-                .arg(model()->rowCount()));
+    if (auto *bar = MainWindow::getStatusBar())
+        bar->showMessage(model()->canFetchMore({}) ? tr("Record %1").arg(m_currentRow + 1)
+                         : tr("Record %1 of %2").arg(m_currentRow + 1).arg(model()->rowCount()));
 }
 
 void FormView::navigateToRecord(int record)
@@ -268,6 +268,8 @@ void FormView::navigateToRecord(int record)
     //is saved (focusOutEvent triggers editingFinished)
     setFocus();
 
+    if (!model()) return;
+    StandardModel::fetchThrough(model(), record);
     if ((record >= 0) && (record < model()->rowCount())) {
         m_currentRow = record;
         populateFields();
@@ -276,9 +278,9 @@ void FormView::navigateToRecord(int record)
     updateSelectionModel();
 
     //show current record number on status bar
-    MainWindow::getStatusBar()->showMessage(
-                tr("Record %1 of %2").arg(m_currentRow + 1)
-                .arg(model()->rowCount()));
+    if (auto *bar = MainWindow::getStatusBar())
+        bar->showMessage(model()->canFetchMore({}) ? tr("Record %1").arg(m_currentRow + 1)
+                         : tr("Record %1 of %2").arg(m_currentRow + 1).arg(model()->rowCount()));
 }
 
 void FormView::updateLastModified(int startRow, int endRow)
@@ -403,7 +405,8 @@ QModelIndex FormView::moveCursor(QAbstractItemView::CursorAction cursorAction,
         break;
     case MoveEnd:
     case MovePageDown:
-        navigateToRecord(model()->rowCount() - 1);
+        if (auto *records = qobject_cast<StandardModel *>(model()))
+            navigateToRecord(records->realRowCount() - 1);
         break;
     case MoveNext:
     case MovePrevious:
@@ -671,7 +674,7 @@ void FormView::mouseMoveEvent(QMouseEvent *event)
                                                         m_selectedFW->getHeightUnits(),
                                                         startRow, startColumn);
             //move grip to mouse position
-            m_horizontalResizeGrip->move(event->x() - (m_horizontalResizeGrip->geometry().width()/2),
+            m_horizontalResizeGrip->move(event->pos().x() - (m_horizontalResizeGrip->geometry().width()/2),
                                          m_horizontalResizeGrip->y());
         } else { //vertical
             cellRect = translateMatrixIndexToViewCoords(m_selectedFW->getWidthUnits(),
@@ -679,7 +682,7 @@ void FormView::mouseMoveEvent(QMouseEvent *event)
                                                         startRow, startColumn);
             //move grip to mouse position
             m_verticalResizeGrip->move(m_verticalResizeGrip->x(),
-                                       event->y() - (m_verticalResizeGrip->geometry().height()/2));
+                                       event->pos().y() - (m_verticalResizeGrip->geometry().height()/2));
         }
 
         //add 2px to the rect to avoid overlapping
@@ -1238,7 +1241,7 @@ void FormView::selectFormWidget(int row, int column)
     //deltaPx = additional pixel used to position the resize widgets in the setGeometry method
     //deltaPx is subtracted from the x/y coordinate to move the resize grips closer to the respective FW
     int deltaPx;
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     deltaPx = 8;
 #else
     deltaPx = 5;
@@ -1372,28 +1375,8 @@ void FormView::populateFields()
         return; //-1 means unset/invalid row
     }
 
-    //load all data from model
     QModelIndex index;
     QAbstractItemModel *m = model();
-    while (m->canFetchMore(index))
-        m->fetchMore(index);
-
-    //check if any filter aka search is active
-    QString activeSearchString = "";
-    QAbstractItemModel *imodel = this->model();
-    if (imodel) {
-        QSqlTableModel *sqlModel = static_cast<QSqlTableModel*> (imodel);
-        if (sqlModel) {
-            QString filter = sqlModel->filter();
-            if (!filter.isEmpty()) {
-                QString beforeOr = filter.split("OR").at(0);
-                QStringList wilds = beforeOr.split("%");
-                activeSearchString = wilds.at(1);
-            } else  {
-                activeSearchString = "__no_active_filter_rowseed"; //avoid empty searches
-            }
-        }
-    }
 
     FormWidget *fw;
     int column = 1; //0 is ID, so start with 1
@@ -1402,7 +1385,7 @@ void FormView::populateFields()
         if (index.isValid()) {
             fw->setData(index.data());
             //highlight fields with results, if found
-            fw->showHighlightSearchResults(activeSearchString);
+            fw->showHighlightSearchResults(m_searchTerm);
         }
         column++;
     }

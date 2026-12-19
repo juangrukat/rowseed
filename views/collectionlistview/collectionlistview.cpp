@@ -15,11 +15,11 @@
 #include "../../widgets/mainwindow.h"
 #include "../../utils/collectionfieldcleaner.h"
 
-#include <QtWidgets/QAction>
+#include <QAction>
 #include <QtWidgets/QMenu>
 #include <QtGui/QContextMenuEvent>
 #include <QtWidgets/QMessageBox>
-#include <QtWidgets/QUndoStack>
+#include <QUndoStack>
 #include <QtWidgets/QPushButton>
 
 
@@ -31,7 +31,10 @@ CollectionListView::CollectionListView(QWidget *parent) :
     QListView(parent), m_currentCollectionId(0), m_safeEditMode(false)
 {
     setAttribute(Qt::WA_MacShowFocusRect, 0); //on mac disable focus rect around borders
-    setFocusPolicy(Qt::ClickFocus);
+    setFocusPolicy(Qt::StrongFocus);
+    setAccessibleName(tr("Collections"));
+    setIconSize(QSize(20, 20));
+    setUniformItemSizes(true);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setItemDelegate(new CollectionViewDelegate(this));
 
@@ -391,5 +394,7 @@ void CollectionListView::selectCurrentCollection()
     if (!indexList.isEmpty()) {
         int row = indexList.at(0).row();
         setCurrentIndex(m_model->index(row, 1));
+    } else {
+        setCurrentIndex(QModelIndex());
     }
 }

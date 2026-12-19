@@ -7,12 +7,25 @@
 //-----------------------------------------------------------------------------
 
 #include "mainwindow.h"
+#include "exploredialog.h"
 #include "workspaceicons.h"
 #include "../components/collectionpreferences.h"
 #include <QDialogButtonBox>
 #include <QInputDialog>
 #include <QListWidget>
 #include <QLineEdit>
+#include <QLabel>
+#include <QHeaderView>
+#include <QShortcut>
+#include <QActionGroup>
+#include <QSlider>
+#include <QDragEnterEvent>
+#include <QMimeData>
+#include <QToolButton>
+#include "../views/formview/emptyformwidget.h"
+#include <QSignalBlocker>
+#include <climits>
+#include <QScopedValueRollback>
 #include <QPushButton>
 #include "../views/formview/formview.h"
 #include "../views/tableview/tableview.h"
@@ -65,7 +78,7 @@
 #include <QtCore/QTimer>
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QProgressDialog>
-#include <QtWidgets/QUndoStack>
+#include <QUndoStack>
 #include <QtGui/QDesktopServices>
 #include <QtCore/QUrl>
 
@@ -153,6 +166,58 @@ QUndoStack* MainWindow::getUndoStack()
 //-----------------------------------------------------------------------------
 // Protected
 //-----------------------------------------------------------------------------
+
+void MainWindow::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (!m_addFilesAction->isVisible() || !m_addFilesAction->isEnabled()
+            || event->source() || !(event->possibleActions() & Qt::CopyAction))
+        return;
+    const auto urls = event->mimeData()->urls();
+    if (urls.isEmpty())
+        return;
+    for (const auto &url : urls)
+        if (!url.isLocalFile() || !QFileInfo(url.toLocalFile()).isFile())
+            return;
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+}
+
+void MainWindow::dropEvent(QDropEvent *event)
+{
+    if (!m_addFilesAction->isVisible() || !m_addFilesAction->isEnabled() || event->source())
+        return;
+    QStringList paths;
+    for (const auto &url : event->mimeData()->urls()) {
+        if (!url.isLocalFile())
+            return;
+        paths.append(url.toLocalFile());
+    }
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    importLibraryFiles(paths);
+}
+
+void MainWindow::importLibraryFiles(const QStringList &paths)
+{
+    if (paths.isEmpty() || !m_addFilesAction->isEnabled() || !m_addFilesAction->isVisible())
+        return;
+    const int id = m_metadataEngine->getCurrentCollectionId();
+    setFocus();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto error = FileManager().importLibraryFiles(id, paths);
+    QApplication::restoreOverrideCursor();
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("Import files"), error);
+        return;
+    }
+    m_undoStack->clear();
+    reattachModelToViews(id);
+    m_tableView->sortByColumn(0, Qt::DescendingOrder);
+    cardViewModeTriggered();
+    m_cardView->setCurrentIndex(m_currentModel->index(0, 1));
+    m_cardView->scrollToTop();
+    statusBar()->showMessage(tr("Imported %1 file(s). Originals kept in place.").arg(paths.size()), 6000);
+}
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
@@ -291,7 +356,8 @@ void MainWindow::formViewModeTriggered()
     //form widgets, to avoid random input
     m_formView->setFocus();
 
-    m_viewStackedWidget->setCurrentIndex(0);
+    if (m_viewStackedWidget->currentWidget() != m_noResults)
+        m_viewStackedWidget->setCurrentIndex(0);
     m_formViewModeAction->setChecked(true);
 
     //update view toolbar buttons
@@ -302,7 +368,8 @@ void MainWindow::formViewModeTriggered()
 
 void MainWindow::tableViewModeTriggered()
 {
-    m_viewStackedWidget->setCurrentIndex(1);
+    if (m_viewStackedWidget->currentWidget() != m_noResults)
+        m_viewStackedWidget->setCurrentIndex(1);
     m_tableViewModeAction->setChecked(true);
 
     //update view toolbar buttons
@@ -323,7 +390,8 @@ void MainWindow::tableViewModeTriggered()
 
 void MainWindow::cardViewModeTriggered()
 {
-    m_viewStackedWidget->setCurrentIndex(2);
+    if (m_viewStackedWidget->currentWidget() != m_noResults)
+        m_viewStackedWidget->setCurrentIndex(2);
     m_cardViewModeAction->setChecked(true);
     m_viewToolBar->setViewModeState(ViewToolBarWidget::CardViewMode);
     m_currentViewMode = CardViewMode;
@@ -337,7 +405,6 @@ void MainWindow::openFilterBuilder()
     FilterBuilderDialog dialog(collectionId, m_viewToolBar->searchText(), this);
     if (dialog.exec() == QDialog::Accepted) {
         m_viewToolBar->setSearchText(dialog.filterQuery());
-        searchSlot(dialog.filterQuery());
     }
 }
 
@@ -346,18 +413,17 @@ void MainWindow::newCollectionFromTemplate()
     TemplateDialog dialog(this);
     if (dialog.exec() == QDialog::Accepted && dialog.createdCollectionId() > 0) {
         refreshWorkspace(dialog.createdCollectionId(), true);
+        m_metadataEngine->setCurrentCollectionId(dialog.createdCollectionId());
     }
 }
 
 void MainWindow::refreshSummaryBar()
 {
-    if (!m_summaryBar)
+    if (!m_summaryBar || m_applyingSearch)
         return;
     const int collectionId = m_metadataEngine ? m_metadataEngine->getCurrentCollectionId() : 0;
-    const QString filter = m_viewToolBar
-            ? StandardModel::searchFilter(collectionId, m_viewToolBar->searchText())
-            : QString();
-    m_summaryBar->refresh(collectionId, filter);
+    const auto *records = qobject_cast<StandardModel *>(m_currentModel);
+    m_summaryBar->refresh(collectionId, records ? records->filter() : QString());
 }
 
 void MainWindow::openWorkspaceFolder()
@@ -439,8 +505,8 @@ void MainWindow::performAutoBackup()
 
 void MainWindow::fullscreenActionTriggered()
 {
-/*#ifdef Q_OS_OSX
-    if (QSysInfo::MacintoshVersion >= QSysInfo::MV_10_7) {
+/*#ifdef Q_OS_MACOS
+    {
         MacLionFullscreenProvider::toggleFullscreen(this); //mac lion fullscreen API
     } else {
         if (isFullScreen()) {
@@ -457,7 +523,7 @@ void MainWindow::fullscreenActionTriggered()
     } else {
         showFullScreen();
     }
-//#endif // Q_OS_OSX
+//#endif // Q_OS_MACOS
 }
 
 void MainWindow::toggleDockActionTriggered()
@@ -482,6 +548,7 @@ void MainWindow::currentCollectionIdChanged(int collectionId)
     if (m_formView && m_currentModel) {
         int recordId = m_collectionSessionIndexMap[collectionId];
         if (recordId != 0) {
+            StandardModel::fetchThrough(m_currentModel, recordId);
             QModelIndex index = m_formView->model()->index(recordId, 1);
             if (index.isValid())
                 m_tableView->setCurrentIndex(index);
@@ -509,23 +576,19 @@ void MainWindow::currentCollectionChanged()
     //is supprted, if new types are added this method needs
     //some adjustments
 
-    //save search filter, in order to restore correct record and index
-    StandardModel *sModel = qobject_cast<StandardModel*>(m_currentModel);
-    QString currentFilter;
-    if (sModel) {
-        currentFilter = sModel->filter();
-    }
-
+    const QString query = m_viewToolBar->searchText();
     reattachModelToViews(m_metadataEngine->getCurrentCollectionId());
-
-    //restore search filter, in order to restore correct record and index
-    sModel = qobject_cast<StandardModel*>(m_currentModel);
+    auto *sModel = qobject_cast<StandardModel *>(m_currentModel);
     if (!sModel)
         return;
-    if (!currentFilter.isEmpty())
-        sModel->setFilter(currentFilter);
+    if (!query.isEmpty()) {
+        const QSignalBlocker block(m_viewToolBar);
+        m_viewToolBar->setSearchText(query);
+        applySearch(query);
+    }
 
     //restore current row
+    StandardModel::fetchThrough(m_currentModel, currentRow);
     QModelIndex index = sModel->index(currentRow, 1);
     if (index.isValid())
         m_tableView->setCurrentIndex(index);
@@ -558,12 +621,6 @@ void MainWindow::newRecordActionTriggered()
         if (!sModel->filter().isEmpty())
             sModel->setFilter(""); //clear filter
 
-        //set form view enabled if it was not
-        //form view is disabled by searchSlot()
-        //if no search result
-        if (!m_formView->isEnabled())
-            m_formView->setEnabled(true);
-
         sModel->addRecord(); //add e new empty record
         int realRowCount = sModel->realRowCount();
 
@@ -580,6 +637,7 @@ void MainWindow::newRecordActionTriggered()
         reattachModelToViews(m_metadataEngine->getCurrentCollectionId());
 
         //select newly created record
+        StandardModel::fetchThrough(m_currentModel, realRowCount - 1);
         m_formView->selectionModel()->setCurrentIndex(
                     m_currentModel->index(realRowCount - 1, 1),
                     QItemSelectionModel::SelectCurrent);
@@ -627,6 +685,7 @@ void MainWindow::duplicateRecordActionTriggered()
             //update views (hard way)
             reattachModelToViews(m_metadataEngine->getCurrentCollectionId());
 
+            StandardModel::fetchThrough(m_currentModel, realRowCount - 1);
             m_formView->selectionModel()->setCurrentIndex(
                         m_currentModel->index(realRowCount - 1, 1),
                         QItemSelectionModel::SelectCurrent);
@@ -707,6 +766,7 @@ void MainWindow::duplicateRecordActionTriggered()
         statusBar()->showMessage(tr("%1 record(s) duplicated").arg(progress));
 
         //select first duplicate
+        StandardModel::fetchThrough(m_currentModel, realRowCount - rows.size());
         m_formView->selectionModel()->setCurrentIndex(
                     m_currentModel->index(realRowCount - rows.size(), 1),
                     QItemSelectionModel::SelectCurrent);
@@ -821,8 +881,8 @@ void MainWindow::deleteRecordActionTriggered()
         DatabaseManager::getInstance().beginTransaction(); //speed up writes
 
         //sort rows in a list so that removing from bottom to top works
-        QList<int> rowList = rows.toList();
-        qSort(rowList.begin(), rowList.end());
+        QList<int> rowList = rows.values();
+        std::sort(rowList.begin(), rowList.end());
         int rowListSize = rowList.size();
         for (int i = rowListSize - 1; i >= 0; i--) {
 #ifdef Q_OS_WIN
@@ -866,6 +926,7 @@ void MainWindow::deleteRecordActionTriggered()
         if (indexes.count() > 0 )
             previousRecord = indexes.at(0).row() - 1;
 
+        StandardModel::fetchThrough(m_currentModel, previousRecord);
         m_formView->selectionModel()->setCurrentIndex(
                     m_currentModel->index(previousRecord, 1),
                     QItemSelectionModel::SelectCurrent);
@@ -1085,13 +1146,21 @@ void MainWindow::deleteFieldActionTriggered()
         if (r == QMessageBox::No) return;
     }
 
-    //check field deletion trigger actions
-    CollectionFieldCleaner cleaner(this);
-    cleaner.cleanField(m_metadataEngine->getCurrentCollectionId(),
-                       fieldId);
-
-    //remove field
-    m_metadataEngine->deleteField(fieldId);
+    // Read the references before columns shift. A failed schema change must
+    // leave the original records, attachments and alarms usable.
+    const int collection = m_metadataEngine->getCurrentCollectionId();
+    const auto type = m_metadataEngine->getFieldType(fieldId);
+    QStringList files;
+    if (type == MetadataEngine::ImageType || type == MetadataEngine::FilesType)
+        files = m_metadataEngine->getAllCollectionContentFiles(collection, fieldId);
+    if (!m_metadataEngine->deleteField(fieldId)) {
+        QMessageBox::warning(this, tr("Delete field"), tr("Could not delete the field."));
+        return;
+    }
+    if (!files.isEmpty())
+        m_metadataEngine->removeContentFile(files);
+    if (type == MetadataEngine::DateType)
+        AlarmManager(this).removeAllAlarms(collection, fieldId);
 
     //clear undo stack since this action is not undoable
     m_undoStack->clear();
@@ -1147,21 +1216,32 @@ void MainWindow::manageSavedSearches()
     const QString category = "search";
     const auto current = m_viewToolBar->searchText();
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("Saved searches"));
+    dialog.setWindowTitle(tr("Saved views"));
     dialog.resize(440, 320);
     auto *layout = new QVBoxLayout(&dialog);
     auto *searches = new QListWidget(&dialog);
     layout->addWidget(searches, 1);
 
     auto *tools = new QHBoxLayout;
-    auto *save = new QPushButton(tr("Save current"), &dialog);
+    auto *save = new QPushButton(tr("Save current view"), &dialog);
     auto *rename = new QPushButton(tr("Rename"), &dialog);
     auto *icon = new QPushButton(tr("Choose icon"), &dialog);
     auto *remove = new QPushButton(tr("Delete"), &dialog);
     for (auto *button : {save, rename, icon, remove})
         tools->addWidget(button);
     layout->addLayout(tools);
-    save->setEnabled(!current.trimmed().isEmpty());
+    auto *replace = new QPushButton(tr("Update view"), &dialog);
+    tools->insertWidget(1, replace);
+    auto snapshot = [&](QJsonObject details) {
+        auto *header = m_tableView->horizontalHeader();
+        details.insert("query", current);
+        details.insert("literal", !m_legacyPattern);
+        details.insert("mode", int(m_currentViewMode));
+        details.insert("cardWidth", m_cardView->cardWidth());
+        details.insert("sort", qMax(0, header->sortIndicatorSection()));
+        details.insert("descending", header->sortIndicatorOrder() == Qt::DescendingOrder);
+        return details;
+    };
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel, &dialog);
     auto *apply = buttons->button(QDialogButtonBox::Open);
@@ -1176,7 +1256,7 @@ void MainWindow::manageSavedSearches()
         for (const auto &name : CollectionPreferences::names(collection, category)) {
             const auto saved = CollectionPreferences::load(collection, category, name);
             auto *item = new QListWidgetItem(WorkspaceIcons::icon(saved.value("icon").toObject()), name, searches);
-            item->setToolTip(saved.value("query").toString());
+            item->setToolTip(saved.value("query").toString().startsWith("smart:") ? tr("Rule-based view") : saved.value("query").toString());
             if (name == selection)
                 searches->setCurrentItem(item);
         }
@@ -1184,13 +1264,13 @@ void MainWindow::manageSavedSearches()
             searches->setCurrentRow(0);
     };
     const auto updateButtons = [&] {
-        for (auto *button : {rename, icon, remove, apply})
+        for (auto *button : {replace, rename, icon, remove, apply})
             button->setEnabled(!selected().isEmpty());
     };
     const auto saveNamed = [&](const QString &name, const QJsonObject &details) {
         if (CollectionPreferences::save(collection, category, name, details))
             return true;
-        QMessageBox::warning(&dialog, tr("Saved searches"), tr("Could not save the search."));
+        QMessageBox::warning(&dialog, tr("Saved views"), tr("Could not save the search."));
         return false;
     };
     connect(searches, &QListWidget::itemSelectionChanged, &dialog, updateButtons);
@@ -1198,30 +1278,37 @@ void MainWindow::manageSavedSearches()
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(save, &QPushButton::clicked, &dialog, [&] {
-        const auto name = QInputDialog::getText(&dialog, tr("Save search"), tr("Name")).trimmed();
+        const auto name = QInputDialog::getText(&dialog, tr("Save view"), tr("Name")).trimmed();
         if (name.isEmpty())
             return;
         if (CollectionPreferences::names(collection, category).contains(name)) {
-            QMessageBox::information(&dialog, tr("Save search"), tr("Choose a different name."));
+            QMessageBox::information(&dialog, tr("Save view"), tr("Choose a different name."));
             return;
         }
-        if (saveNamed(name, {{"query", current}}))
+        if (saveNamed(name, snapshot({})))
             reload(name);
+    });
+    connect(replace, &QPushButton::clicked, &dialog, [&] {
+        const auto name = selected();
+        if (QMessageBox::question(&dialog, tr("Update view"),
+                tr("Replace the filter, layout and sort for “%1” with the current settings?").arg(name),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+            saveNamed(name, snapshot(CollectionPreferences::load(collection, category, name)));
     });
     connect(rename, &QPushButton::clicked, &dialog, [&] {
         const auto old = selected();
-        const auto name = QInputDialog::getText(&dialog, tr("Rename search"), tr("Name"),
+        const auto name = QInputDialog::getText(&dialog, tr("Rename view"), tr("Name"),
                                                 QLineEdit::Normal, old).trimmed();
         if (name.isEmpty() || name == old)
             return;
         if (CollectionPreferences::names(collection, category).contains(name)) {
-            QMessageBox::information(&dialog, tr("Rename search"), tr("Choose a different name."));
+            QMessageBox::information(&dialog, tr("Rename view"), tr("Choose a different name."));
             return;
         }
-        if (saveNamed(name, CollectionPreferences::load(collection, category, old))) {
-            CollectionPreferences::remove(collection, category, old);
+        if (CollectionPreferences::rename(collection, category, old, name))
             reload(name);
-        }
+        else
+            QMessageBox::warning(&dialog, tr("Rename view"), tr("Could not rename the view."));
     });
     connect(icon, &QPushButton::clicked, &dialog, [&] {
         const auto name = selected();
@@ -1235,37 +1322,114 @@ void MainWindow::manageSavedSearches()
         }
     });
     connect(remove, &QPushButton::clicked, &dialog, [&] {
-        CollectionPreferences::remove(collection, category, selected());
+        if (QMessageBox::question(&dialog, tr("Delete view"), tr("Delete “%1”? All records will remain.").arg(selected()),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        if (!CollectionPreferences::remove(collection, category, selected()))
+            QMessageBox::warning(&dialog, tr("Delete view"), tr("Could not delete the view."));
         reload({});
     });
     reload({});
     updateButtons();
-    if (dialog.exec() == QDialog::Accepted && !selected().isEmpty()) {
-        const auto saved = CollectionPreferences::load(collection, category, selected());
-        m_viewToolBar->setSearchText(saved.value("query").toString());
+    const bool open = dialog.exec() == QDialog::Accepted;
+    refreshSavedViews();
+    if (open && !selected().isEmpty())
+        openSavedView(selected());
+}
+
+void MainWindow::refreshSavedViews()
+{
+    auto *list = m_dockWidget->views();
+    list->clear();
+    const int id = m_metadataEngine->getCurrentCollectionId();
+    if (!id)
+        return;
+    for (const auto &name : CollectionPreferences::names(id, "search")) {
+        const auto data = CollectionPreferences::load(id, "search", name);
+        auto icon = WorkspaceIcons::icon(data.value("icon").toObject());
+        if (icon.isNull())
+            icon = WorkspaceIcons::material("bookmark_border");
+        auto *item = new QListWidgetItem(icon, name, list);
+        item->setToolTip(name);
     }
+    if (!list->count()) {
+        auto *item = new QListWidgetItem(tr("+ Save current view"), list);
+        item->setData(Qt::UserRole, true);
+    }
+}
+
+void MainWindow::openSavedView(const QString &name)
+{
+    const int id = m_metadataEngine->getCurrentCollectionId();
+    const auto saved = CollectionPreferences::load(id, "search", name);
+    const auto query = saved.value("query").toString();
+    const int sort = saved.value("sort").toInt(-1);
+    if (!m_currentModel || !saved.value("query").isString() || sort >= m_currentModel->columnCount()
+            || (query.startsWith("smart:") && StandardModel::searchFilter(id, query) == "0")) {
+        m_dockWidget->views()->clearSelection();
+        QMessageBox::warning(this, tr("View needs attention"),
+            tr("A field or rule is unavailable. Set a new filter, then choose Saved → Update view."));
+        return;
+    }
+    m_legacyPattern = !saved.value("literal").toBool() && !query.startsWith("smart:")
+                      && (query.contains('%') || query.contains('_'));
+    {
+        const QSignalBlocker block(m_viewToolBar);
+        m_viewToolBar->setSearchText(query);
+    }
+    if (sort >= 0)
+        m_tableView->sortByColumn(sort, saved.value("descending").toBool() ? Qt::DescendingOrder : Qt::AscendingOrder);
+    applySearch(query);
+    m_undoStack->clear();
+    switch (saved.value("mode").toInt(-1)) {
+    case FormViewMode: formViewModeTriggered(); break;
+    case TableViewMode: tableViewModeTriggered(); break;
+    case CardViewMode:
+        if (saved.contains("cardWidth"))
+            findChild<QSlider *>("cardSize")->setValue(saved.value("cardWidth").toInt(232));
+        cardViewModeTriggered();
+        break;
+    }
+    statusBar()->showMessage(m_legacyPattern ? tr("%1 · Legacy wildcard search").arg(name) : name, 5000);
+}
+
+void MainWindow::updateSearchResults()
+{
+    const auto *records = qobject_cast<StandardModel *>(m_currentModel);
+    if (records && !records->filter().isEmpty() && !records->rowCount())
+        m_viewStackedWidget->setCurrentWidget(m_noResults);
+    else
+        m_viewStackedWidget->setCurrentIndex(m_currentViewMode);
 }
 
 void MainWindow::searchSlot(const QString &s)
 {
+    if (!m_currentModel)
+        return;
+    m_legacyPattern = false;
+    m_dockWidget->views()->clearSelection();
+    applySearch(s);
+    // Search changes the row numbers referenced by undo commands.
+    m_undoStack->clear();
+}
+
+void MainWindow::applySearch(const QString &s)
+{
     if (!m_metadataEngine->getCurrentCollectionId()) return;
 
-    tableViewModeTriggered();
     auto *records = qobject_cast<StandardModel *>(m_currentModel);
     if (!records)
         return;
-    records->setFilter(StandardModel::searchFilter(m_metadataEngine->getCurrentCollectionId(), s));
+    {
+        // Avoid repeated summaries while the model and selection reset.
+        QScopedValueRollback<bool> applyingSearch(m_applyingSearch, true);
+        m_formView->setSearchTerm(s.startsWith("smart:") ? QString() : s);
+        records->setFilter(StandardModel::searchFilter(m_metadataEngine->getCurrentCollectionId(), s, !m_legacyPattern));
+        updateSearchResults();
+        m_formView->selectionModel()->setCurrentIndex(records->index(0, 1),
+                                                      QItemSelectionModel::ClearAndSelect);
+    }
     refreshSummaryBar();
-
-    //select first result, if no result disable form view
-    QModelIndex index = m_currentModel->index(0, 1);
-    m_formView->selectionModel()->setCurrentIndex(
-                index,
-                QItemSelectionModel::SelectCurrent);
-    m_formView->setEnabled(index.isValid());
-
-    //clear undo stack cause row ids are not longer valid
-    m_undoStack->clear();
 }
 
 void MainWindow::selectAllActionTriggered()
@@ -1275,6 +1439,7 @@ void MainWindow::selectAllActionTriggered()
     //set form view
     tableViewModeTriggered();
 
+    StandardModel::fetchThrough(m_currentModel, INT_MAX);
     //select all
     QModelIndex p;
     QModelIndex topLeft = m_currentModel->index(0, 1, p);
@@ -1283,7 +1448,7 @@ void MainWindow::selectAllActionTriggered()
                 m_currentModel->columnCount(p)-1,
                 p);
     QItemSelection selection(topLeft, bottomRight);
-    m_formView->selectionModel()->select(selection, QItemSelectionModel::Select);
+    m_formView->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
 }
 
 void MainWindow::backupActionTriggered()
@@ -1346,7 +1511,7 @@ void MainWindow::printActionTriggered()
             rows.insert(indexes.at(i).row());
         }
 
-        QList<int> rowList = rows.toList();
+        QList<int> rowList = rows.values();
         int size = rowList.size();
         QModelIndex index;
         //extract record ids
@@ -1361,6 +1526,7 @@ void MainWindow::printActionTriggered()
         }
     }
 
+    StandardModel::fetchThrough(m_currentModel, INT_MAX);
     QList<int> filtered;
     for (int row = 0; row < m_currentModel->rowCount(); ++row)
         filtered.append(m_currentModel->index(row, 0).data().toInt());
@@ -1404,7 +1570,7 @@ void MainWindow::exportActionTriggered()
             rows.insert(indexes.at(i).row());
         }
 
-        QList<int> rowList = rows.toList();
+        QList<int> rowList = rows.values();
         int size = rowList.size();
         QModelIndex index;
         //extract record ids
@@ -1460,8 +1626,10 @@ void MainWindow::safeEditModeActionToggled(const bool locked)
     m_deleteAllRecordsAction->setDisabled(locked);
     m_deleteCollectionAction->setDisabled(locked);
     m_newCollectionAction->setDisabled(locked);
+    m_newTemplateCollectionAction->setDisabled(locked);
     m_duplicateCollectionAction->setDisabled(locked);
     m_importAction->setDisabled(locked);
+    m_addFilesAction->setDisabled(locked);
 
     m_dockWidget->getCollectionListView()->setSafeEditMode(locked);
     m_formView->setSafeEditMode(locked);
@@ -1494,6 +1662,7 @@ void MainWindow::showRecordfromAlarm(int collectionId,
         m_metadataEngine->setCurrentCollectionId(collectionId);
     }
 
+    StandardModel::fetchThrough(m_currentModel, INT_MAX);
     //get row
     int row = -1;
     Qt::MatchFlags flags = Qt::MatchFlags( Qt::MatchExactly | Qt::MatchWrap );
@@ -1503,9 +1672,6 @@ void MainWindow::showRecordfromAlarm(int collectionId,
         row = indexList.at(0).row();
     }
 
-    //fetch all data from model
-    while(m_currentModel->canFetchMore(QModelIndex()))
-        m_currentModel->fetchMore(QModelIndex());
 
     if (row != -1) {
         m_formView->selectionModel()->setCurrentIndex(
@@ -1602,6 +1768,14 @@ void MainWindow::createActions()
     m_newCollectionAction->setIcon(WorkspaceIcons::material("create_new_folder"));
     m_newCollectionAction->setStatusTip(tr("Create a new collection"));
 
+    m_addFilesAction = new QAction(WorkspaceIcons::material("file_upload"), tr("Add files…"), this);
+    m_addFilesAction->setToolTip(tr("Copy files into this library, one record per file"));
+    connect(m_addFilesAction, &QAction::triggered, this, [this] {
+        const int id = m_metadataEngine->getCurrentCollectionId();
+        const auto paths = QFileDialog::getOpenFileNames(this, tr("Add files to the library"));
+        if (id == m_metadataEngine->getCurrentCollectionId())
+            importLibraryFiles(paths);
+    });
     m_newTemplateCollectionAction = new QAction(tr("New from Template..."), this);
     m_newTemplateCollectionAction->setIcon(WorkspaceIcons::material("dashboard_customize"));
     m_newTemplateCollectionAction->setStatusTip(tr("Create a collection from a built-in template"));
@@ -1672,16 +1846,16 @@ void MainWindow::createActions()
     m_viewModeActionGroup->addAction(m_tableViewModeAction);
     m_viewModeActionGroup->addAction(m_cardViewModeAction);
 
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     m_minimizeAction = new QAction(tr("Minimize"), this);
     m_minimizeAction->setShortcut(QString("CTRL+M"));
 
     m_closeWindowAction = new QAction(tr("Close"), this);
     m_closeWindowAction->setShortcut(QString("CTRL+W"));
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
 
     m_fullscreenAction = new QAction(tr("Fullscreen"), this);
-#ifndef Q_OS_OSX
+#ifndef Q_OS_MACOS
     m_fullscreenAction->setShortcut(QString("F11"));
 #endif
 
@@ -1741,10 +1915,35 @@ void MainWindow::createToolBar()
     m_toolBar->addAction(m_newTemplateCollectionAction);
     m_toolBar->addAction(m_duplicateCollectionAction);
     m_toolBar->addAction(m_deleteCollectionAction);
-    m_toolBar->addSeparator();
+    auto *explore = m_toolBar->addAction(WorkspaceIcons::material("search"), tr("Explore"));
+    explore->setObjectName("exploreWorkspace");
+    explore->setShortcut(QKeySequence("Ctrl+Shift+F"));
+    connect(explore, &QAction::triggered, this, [this] {
+        if (auto *editor = QApplication::focusWidget())
+            editor->clearFocus();
+        ExploreDialog dialog(this);
+        dialog.exec();
+        if (dialog.changed)
+            refreshWorkspace(m_metadataEngine->getCurrentCollectionId(), false);
+        if (dialog.record) {
+            m_viewToolBar->setSearchText({});
+            m_metadataEngine->setCurrentCollectionId(dialog.collection);
+            formViewModeTriggered();
+            showRecordfromAlarm(dialog.collection, 1, dialog.record);
+        }
+    });
+    auto *space = new QWidget(m_toolBar);
+    space->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_toolBar->addWidget(space);
+    m_toolBar->addAction(m_addFilesAction);
     m_toolBar->addAction(m_toggleRecordListAction);
     m_toolBar->addAction(m_lockFormViewAction);
 
+    for (auto *action : {m_newCollectionAction, m_newTemplateCollectionAction, explore,
+                         m_addFilesAction, m_toggleRecordListAction, m_lockFormViewAction}) {
+        if (auto *button = qobject_cast<QToolButton *>(m_toolBar->widgetForAction(action)))
+            button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    }
     this->addToolBar(m_toolBar);
 }
 
@@ -1772,6 +1971,7 @@ void MainWindow::createMenu()
 
     m_fileMenu = menuBar()->addMenu(tr("&File"));
     m_fileMenu->addMenu(m_newMenu);
+    m_fileMenu->addAction(m_addFilesAction);
     m_workspaceMenu = m_fileMenu->addMenu(tr("Switch Workspace"));
     connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::populateWorkspaceMenu);
     m_fileMenu->addSeparator();
@@ -1797,6 +1997,7 @@ void MainWindow::createMenu()
     m_editMenu->addAction(m_formIconAction);
 
     m_viewMenu = menuBar()->addMenu(tr("&View"));
+    m_viewMenu->addAction(findChild<QAction *>("exploreWorkspace"));
     m_viewMenu->addAction(m_fullscreenAction);
     m_viewMenu->addAction(m_toggleDockAction);
     m_viewMenu->addAction(m_viewModeActionSeparator);
@@ -1820,11 +2021,11 @@ void MainWindow::createMenu()
     m_toolsMenu->addSeparator();
     m_toolsMenu->addAction(m_settingsAction);
 
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     m_windowMenu = menuBar()->addMenu(tr("&Window"));
     m_windowMenu->addAction(m_minimizeAction);
     m_windowMenu->addAction(m_closeWindowAction);
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
 
     m_helpMenu = menuBar()->addMenu(tr("&Help"));
     m_helpMenu->addAction(m_aboutAction);
@@ -1855,10 +2056,16 @@ void MainWindow::createCentralWidget()
     //create widgets
     m_viewToolBar = new ViewToolBarWidget(this);
     m_formView = new FormView(this);
+    m_formView->emptyForm()->setActions(
+        m_newTemplateCollectionAction, m_newCollectionAction, m_importAction,
+        m_newFieldAction, m_newRecordAction);
     m_recordListView = new QListView(this);
     m_recordListView->setObjectName("recordListSidebar");
     m_recordListView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_recordListView->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_recordListView->setAccessibleName(tr("Records"));
+    m_recordListView->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_recordListView->setTextElideMode(Qt::ElideRight);
     m_recordListView->setMinimumWidth(160);
     m_recordListView->setMaximumWidth(280);
     m_formSplitter = new QSplitter(Qt::Horizontal, this);
@@ -1872,8 +2079,24 @@ void MainWindow::createCentralWidget()
     m_tableView = new TableView(this);
     m_summaryBar = new TableSummaryBar(this);
     m_cardView = new CardView(this);
+    auto *zoom = new QSlider(Qt::Horizontal, this);
+    zoom->setObjectName("cardSize");
+    zoom->setAccessibleName(tr("Card size"));
+    zoom->setToolTip(tr("Card size"));
+    zoom->setRange(168, 360);
+    zoom->setValue(m_cardView->cardWidth());
+    zoom->setFixedWidth(142);
+    auto *sizeLabel = new QLabel(tr("Card size"), this);
+    sizeLabel->setBuddy(zoom);
+    statusBar()->addPermanentWidget(sizeLabel);
+    statusBar()->addPermanentWidget(zoom);
+    connect(zoom, &QSlider::valueChanged, m_cardView, &CardView::setCardWidth);
     m_centralStackedWidget = new QStackedWidget(this);
     m_viewStackedWidget = new QStackedWidget(this);
+    connect(m_viewStackedWidget, &QStackedWidget::currentChanged, this, [sizeLabel, zoom](int index) {
+        sizeLabel->setVisible(index == CardViewMode);
+        zoom->setVisible(index == CardViewMode);
+    });
 
     auto *tableContainer = new QWidget(this);
     auto *tableLayout = new QVBoxLayout(tableContainer);
@@ -1886,6 +2109,25 @@ void MainWindow::createCentralWidget()
     m_viewStackedWidget->addWidget(m_formSplitter);
     m_viewStackedWidget->addWidget(tableContainer);
     m_viewStackedWidget->addWidget(m_cardView);
+
+    m_noResults = new QWidget(this);
+    auto *results = new QVBoxLayout(m_noResults);
+    auto *title = new QLabel(tr("No matching records"), m_noResults);
+    title->setObjectName("emptyTitle");
+    auto *hint = new QLabel(tr("Try a different search or change your filter."), m_noResults);
+    auto *clear = new QPushButton(tr("Show all records"), m_noResults);
+    clear->setObjectName("clearSearch");
+    connect(clear, &QPushButton::clicked, this, [this] {
+        m_viewToolBar->setSearchText({});
+        m_viewToolBar->setSearchLineFocus();
+    });
+    results->addStretch();
+    results->addWidget(title, 0, Qt::AlignCenter);
+    results->addWidget(hint, 0, Qt::AlignCenter);
+    results->addSpacing(10);
+    results->addWidget(clear, 0, Qt::AlignCenter);
+    results->addStretch();
+    m_viewStackedWidget->addWidget(m_noResults);
 
     //build ViewWidget
     QWidget *viewWidget = new QWidget(this);
@@ -1905,6 +2147,20 @@ void MainWindow::createCentralWidget()
 
 void MainWindow::createConnections()
 {
+    auto open = [this](QListWidgetItem *item) {
+        if (item->data(Qt::UserRole).toBool())
+            manageSavedSearches();
+        else
+            openSavedView(item->text());
+    };
+    connect(m_dockWidget->views(), &QListWidget::itemClicked, this, open);
+    auto *activate = new QShortcut(QKeySequence(Qt::Key_Return), m_dockWidget->views());
+    activate->setContext(Qt::WidgetShortcut);
+    connect(activate, &QShortcut::activated, this, [this, open] {
+        if (auto *item = m_dockWidget->views()->currentItem())
+            open(item);
+    });
+
     //main window
     connect(m_quitAction, SIGNAL(triggered()),
             this, SLOT(close()));
@@ -1940,6 +2196,20 @@ void MainWindow::createConnections()
             this, &MainWindow::cardViewModeTriggered);
     connect(m_viewToolBar, &ViewToolBarWidget::filterBuilderRequested,
             this, &MainWindow::openFilterBuilder);
+    connect(m_cardView, &CardView::favoriteRequested, this, [this](const QModelIndex &field) {
+        if (!field.isValid() || field.model() != m_currentModel)
+            return;
+        const auto old = field.data();
+        const int value = old.toBool() ? 0 : 1;
+        if (!m_currentModel->setData(field, value)) {
+            statusBar()->showMessage(tr("Could not update favorite."), 5000);
+            return;
+        }
+        m_undoStack->push(new ModRecordCommand(m_metadataEngine->getCurrentCollectionId(),
+                                               field.row(), field.column(), old, value));
+        m_formView->updateLastModified(field.row(), field.row());
+        m_cardView->viewport()->update();
+    });
     connect(m_cardView, &CardView::recordActivated, this, [this](int row) {
         if (m_currentModel && row >= 0 && row < m_currentModel->rowCount()) {
             m_formView->selectionModel()->setCurrentIndex(
@@ -2036,13 +2306,13 @@ void MainWindow::createConnections()
     connect(m_optimizeDbSizeAction, SIGNAL(triggered()),
             this, SLOT(optimizeDbSizeActionTriggered()));
 
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     //minimize action
     connect(m_minimizeAction, SIGNAL(triggered()),
             this, SLOT(showMinimized()));
     connect(m_closeWindowAction, SIGNAL(triggered()),
             this, SLOT(close()));
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
 
     //view toolbar
     connect(m_viewToolBar, SIGNAL(formViewModeSignal()),
@@ -2059,6 +2329,10 @@ void MainWindow::createConnections()
             this, &MainWindow::manageSavedSearches);
 
     //collection changing
+    connect(m_metadataEngine, &MetadataEngine::fieldDeleted, this, [this](int col) {
+        const QSignalBlocker block(m_viewToolBar);
+        m_viewToolBar->setSearchText(CollectionPreferences::adjustQueryForDeletion(m_viewToolBar->searchText(), col));
+    });
     connect(m_metadataEngine, SIGNAL(currentCollectionIdChanged(int)),
             this, SLOT(currentCollectionIdChanged(int)));
     connect(m_metadataEngine, SIGNAL(currentCollectionChanged()),
@@ -2076,19 +2350,26 @@ void MainWindow::restoreSettings()
 
     //restore view mode
     m_currentViewMode = static_cast<ViewMode>(m_settingsManager->restoreViewMode());
-    if(m_currentViewMode == TableViewMode)
+    if (!m_currentModel || !m_currentModel->rowCount())
+        formViewModeTriggered();
+    else if (m_currentViewMode == TableViewMode)
         tableViewModeTriggered();
+    else if (m_currentViewMode == CardViewMode)
+        cardViewModeTriggered();
+    else
+        formViewModeTriggered();
 
     //restore last used record
     int last = m_settingsManager->restoreLastUsedRecord();
     if ((last != -1) && m_currentModel) { //if valid
+        StandardModel::fetchThrough(m_currentModel, last);
         QModelIndex index = m_formView->model()->index(last, 1);
         if (index.isValid())
             m_tableView->setCurrentIndex(index);
     }
 
-#ifdef Q_OS_OSX
-    if (QSysInfo::MacintoshVersion >= QSysInfo::MV_10_7) {
+#ifdef Q_OS_MACOS
+    {
         bool f = m_settingsManager->restoreProperty("macLionFullscreen", "mainWindow")
                 .toBool();
         if (f) {
@@ -2096,7 +2377,7 @@ void MainWindow::restoreSettings()
             QTimer::singleShot(100, this, SLOT(fullscreenActionTriggered()));
         }
     }
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
 
     //update dock widget status (hidden/visisble) and toggleDockAction
     //dock status is saved as part of geometry, so update only the menu
@@ -2139,14 +2420,22 @@ void MainWindow::saveSettings()
 
 void MainWindow::init()
 {
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     setUnifiedTitleAndToolBarOnMac(true);
-#endif // Q_OS_OSX
+#endif // Q_OS_MACOS
 }
 
 void MainWindow::attachModelToViews(const int collectionId)
 {
+    refreshSavedViews();
+    const bool library = collectionId && !CollectionPreferences::load(collectionId, "library", "fields").isEmpty();
+    m_addFilesAction->setVisible(library);
+    setAcceptDrops(library);
+    m_viewToolBar->setVisible(collectionId != 0);
+    if (library && !m_safeEditModeAction->isChecked())
+        statusBar()->showMessage(tr("Drop files here to copy them into the library, one record per file."), 8000);
     if (!collectionId) { //0 stands for invalid
+        formViewModeTriggered();
         m_formView->setModel(nullptr);
         m_recordListView->setModel(nullptr);
         m_tableView->setModel(nullptr);
@@ -2164,10 +2453,6 @@ void MainWindow::attachModelToViews(const int collectionId)
     //create model
     m_currentModel = m_metadataEngine->createModel(type, collectionId);
     if (!m_currentModel) return;
-
-    //fetch all data from model (avoid lazy loading at startup)
-    while(m_currentModel->canFetchMore(QModelIndex()))
-        m_currentModel->fetchMore(QModelIndex());
 
     //create connections
     StandardModel *sModel = qobject_cast<StandardModel*>(m_currentModel);
@@ -2194,7 +2479,8 @@ void MainWindow::attachModelToViews(const int collectionId)
     delete oldRec;
 
     connect(m_currentModel, &QAbstractItemModel::dataChanged, this, &MainWindow::refreshSummaryBar);
-    connect(m_currentModel, &QAbstractItemModel::rowsInserted, this, &MainWindow::refreshSummaryBar);
+    // rowsInserted is also emitted when paging through existing SQL results.
+    // New records and imports already refresh the summary when reattaching.
     connect(m_currentModel, &QAbstractItemModel::rowsRemoved, this, &MainWindow::refreshSummaryBar);
     refreshSummaryBar();
 
@@ -2226,7 +2512,13 @@ void MainWindow::detachModelFromViews()
 
 void MainWindow::reattachModelToViews(const int collectionId)
 {
-    //detach and attach models to views to reload the model and views (hard way)
+    // A replacement model starts unfiltered. Avoid querying the outgoing model.
+    if (!m_viewToolBar->searchText().isEmpty()) {
+        const QSignalBlocker block(m_viewToolBar);
+        m_viewToolBar->setSearchText({});
+    }
+    m_formView->setSearchTerm({});
+    m_viewStackedWidget->setCurrentIndex(m_currentViewMode);
     detachModelFromViews();
     attachModelToViews(collectionId);
 }

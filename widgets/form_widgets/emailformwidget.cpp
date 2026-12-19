@@ -16,7 +16,7 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QVBoxLayout>
 #include <QtCore/QVariant>
-#include <QtWidgets/QAction>
+#include <QAction>
 #include <QtGui/QDesktopServices>
 #include <QtCore/QUrl>
 
@@ -36,7 +36,8 @@ EmailFormWidget::EmailFormWidget(QWidget *parent) :
     m_openURLAction->setToolTip(tr("Write new email"));
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setForegroundRole(QPalette::Mid);
+    m_fieldNameLabel->setStyleSheet("QLabel { font-size: 12px; font-weight: 600; }");
 
     //on mac disable focus rect around rounded borders
     m_lineEdit->setAttribute(Qt::WA_MacShowFocusRect, 0);
@@ -87,18 +88,8 @@ QVariant EmailFormWidget::getData() const
 
 bool EmailFormWidget::showHighlightSearchResults(const QString &searchString)
 {
-    bool r = m_lineEdit->text().contains(searchString, Qt::CaseInsensitive);
-    QString highLightCSS = "QLabel {"
-                           "background: yellow; }"
-                           "QLineEdit { color: red; }";
-    QString currentStyleSheet = this->styleSheet();
-    if (r) {
-        if (!currentStyleSheet.contains(highLightCSS))
-            this->setStyleSheet(currentStyleSheet.append(highLightCSS));
-    } else {
-        this->setStyleSheet(currentStyleSheet.remove(highLightCSS));
-    }
-
+    const bool r = !searchString.isEmpty() && getData().toString().contains(searchString, Qt::CaseInsensitive);
+    m_fieldNameLabel->setForegroundRole(r ? QPalette::Link : QPalette::Mid);
     return r;
 }
 

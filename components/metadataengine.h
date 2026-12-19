@@ -290,7 +290,7 @@ public:
                      int collectionId = m_currentCollectionId);
 
     /** Delete the specified field from collection and update metadata */
-    void deleteField(const int fieldId, int collectionId = m_currentCollectionId);
+    bool deleteField(const int fieldId, int collectionId = m_currentCollectionId);
 
     /**
      * Add file metadata to the database.
@@ -406,6 +406,7 @@ signals:
     void currentCollectionIdChanged(int collectionId);
 
     /** Signal emitted when the structure of the current collection changes */
+    void fieldDeleted(int column);
     void currentCollectionChanged();
 
 private:

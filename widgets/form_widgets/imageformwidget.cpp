@@ -24,7 +24,7 @@
 #include <QtCore/QFile>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QMenu>
-#include <QtWidgets/QAction>
+#include <QAction>
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QMouseEvent>
 #include <QtWidgets/QMessageBox>
@@ -35,7 +35,7 @@
 #include <QtWidgets/QApplication>
 #include <QtGui/QDragEnterEvent>
 #include <QtGui/QDropEvent>
-#include <QtWidgets/QUndoStack>
+#include <QUndoStack>
 #include <QtGui/QDrag>
 
 
@@ -52,7 +52,7 @@ ImageFormWidget::ImageFormWidget(QWidget *parent) :
     m_mainLayout = new QVBoxLayout(this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 12px; font-weight: 600; }");
 
     //no image frame
     m_noImageFrame = new QFrame(this);

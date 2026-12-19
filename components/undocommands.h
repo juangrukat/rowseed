@@ -13,7 +13,7 @@
 // Headers
 //-----------------------------------------------------------------------------
 
-#include <QtWidgets/QUndoCommand>
+#include <QUndoCommand>
 #include <QtCore/QVariant>
 #include <QtCore/QList>
 

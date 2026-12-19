@@ -25,11 +25,11 @@ void applyMaterialTheme(QApplication &app, const QString &mode)
         dark = false;
 
     QPalette palette = app.style() ? app.style()->standardPalette() : app.palette();
-    const QColor surface(dark ? "#1C1E22" : "#F5F6F8");
-    const QColor container(dark ? "#26292F" : "#EBEEF2");
-    const QColor base(dark ? "#141619" : "#FFFFFF");
-    const QColor foreground(dark ? "#E6E8EC" : "#1D2024");
-    const QColor accent(dark ? "#60A5FA" : "#2563EB");
+    const QColor surface(dark ? "#1C242D" : "#F6F8FA");
+    const QColor container(dark ? "#24303B" : "#EBF0F4");
+    const QColor base(dark ? "#151C24" : "#FFFFFF");
+    const QColor foreground(dark ? "#EBF1F7" : "#1C2A39");
+    const QColor accent(dark ? "#62D6C2" : "#096D63");
 
     palette.setColor(QPalette::Window, surface);
     palette.setColor(QPalette::WindowText, foreground);
@@ -41,8 +41,8 @@ void applyMaterialTheme(QApplication &app, const QString &mode)
     palette.setColor(QPalette::Button, container);
     palette.setColor(QPalette::ButtonText, foreground);
     palette.setColor(QPalette::BrightText, dark ? QColor("#FFFFFF") : QColor("#000000"));
-    palette.setColor(QPalette::Mid, dark ? QColor("#7D8590") : QColor("#8B949E"));
-    palette.setColor(QPalette::Midlight, dark ? QColor("#343942") : QColor("#D8DEE4"));
+    palette.setColor(QPalette::Mid, dark ? QColor("#B2C1CE") : QColor("#506478"));
+    palette.setColor(QPalette::Midlight, dark ? QColor("#374655") : QColor("#D3DEE6"));
     palette.setColor(QPalette::Highlight, accent);
     palette.setColor(QPalette::HighlightedText, dark ? QColor("#0F172A") : QColor("#FFFFFF"));
     palette.setColor(QPalette::Link, accent);

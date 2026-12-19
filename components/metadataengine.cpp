@@ -6,7 +6,9 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QRegularExpression>
 #include "metadataengine.h"
+#include "collectionpreferences.h"
 #include "databasemanager.h"
 #include "alarmmanager.h"
 #include "filemanager.h"
@@ -47,6 +49,7 @@ void MetadataEngine::destroy()
     if (m_instance)
         delete m_instance;
     m_instance = 0;
+    m_currentCollectionId = 0;
 }
 
 QString MetadataEngine::getCollectionName(const int collectionId) const
@@ -237,7 +240,7 @@ bool MetadataEngine::getFieldCoordinate(const int column, int &xpos,
     if (query.next()) {
         //metadata for pos is saved as "x;y" where x is the column and y the row
         QString s = query.value(0).toString();
-        QStringList l = s.split(";", QString::SkipEmptyParts);
+        QStringList l = s.split(";", Qt::SkipEmptyParts);
         if (l.size() == 2) {
             valid = true;
             xpos = l.at(0).toInt();
@@ -285,7 +288,7 @@ void MetadataEngine::getFieldFormLayoutSize(const int column, int &widthUnits,
         //metadata for size is saved as "a;b"
         //where a is the width and b the height
         QString s = query.value(0).toString();
-        QStringList l = s.split(";", QString::SkipEmptyParts);
+        QStringList l = s.split(";", Qt::SkipEmptyParts);
         if (l.size() == 2) {
             widthUnits = l.at(0).toInt();
             heightUnits = l.at(1).toInt();
@@ -661,7 +664,7 @@ int MetadataEngine::duplicateCollection(int collectionId, bool copyMetadataOnly)
                 //build new raw file id string to push into the duplicate collection
                 foreach (QString originalRawString, fileIdsRawList) {
                     QString duplicateRawString;
-                    foreach (QString t, originalRawString.split(',', QString::SkipEmptyParts)) {
+                    foreach (QString t, originalRawString.split(',', Qt::SkipEmptyParts)) {
                         int d_id = originalFileIdToDuplicateIdBridge.value(t.toInt()) ;
                         if (d_id)
                             duplicateRawString.append(QString::number(d_id) + ",");
@@ -821,7 +824,7 @@ void MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
         emit currentCollectionChanged();
 }
 
-void MetadataEngine::deleteField(const int fieldId, int collectionId)
+bool MetadataEngine::deleteField(const int fieldId, int collectionId)
 {
     QSqlDatabase db = DatabaseManager::getInstance().getDatabase();
     QSqlQuery query(db);
@@ -829,8 +832,11 @@ void MetadataEngine::deleteField(const int fieldId, int collectionId)
     QString tableName = getTableName(collectionId);
     QString metadataTable = tableName + "_metadata";
 
-    //start transaction to speed up writes
-    db.transaction();
+    if (fieldId < 1 || fieldId >= getFieldCount(collectionId) || !db.transaction())
+        return false;
+    const auto fail = [&db] { db.rollback(); return false; };
+    if (!CollectionPreferences::adjustViewsForDeletion(collectionId, fieldId))
+        return fail();
 
     //SQLite has no support form column dropping
     //so build custom procedure
@@ -873,32 +879,37 @@ void MetadataEngine::deleteField(const int fieldId, int collectionId)
     //execute drop column procedure
     //splitting commands because query.exec()
     //can execute only one command at time
-    QStringList commands = dropSQL.split(';', QString::SkipEmptyParts);
+    QStringList commands = dropSQL.split(';', Qt::SkipEmptyParts);
     foreach (QString q, commands) {
-        query.exec(q);
+        if (!query.exec(q))
+            return fail();
     }
 
     //update metadata column count
-    query.prepare(QString("UPDATE '%1' SET value=:count WHERE key='column_count'")
-                         .arg(metadataTable)); //arg because bindValue() fails
+    if (!query.prepare(QString("UPDATE '%1' SET value=:count WHERE key='column_count'")
+                         .arg(metadataTable)))
+        return fail(); //arg because bindValue() fails
     query.bindValue(":count", fieldCount - 1);
-    query.exec();
+    if (!query.exec())
+        return fail();
 
     //mark column keys for deletion
-    query.exec(QString("UPDATE '%1' SET key='del_me' WHERE key LIKE 'col%2@_%' ESCAPE '@'")
-               .arg(metadataTable).arg(fieldId));
+    if (!query.exec(QString("UPDATE '%1' SET key='del_me' WHERE key LIKE 'col%2@_%' ESCAPE '@'")
+               .arg(metadataTable).arg(fieldId)))
+        return fail();
 
     //make a list of all column keys after the one to delete
     //that need to be decremented
     QStringList columnsToDecrement;
     QStringList decrementedColumns;
-    query.exec(QString("SELECT key FROM '%1' WHERE key LIKE 'col%@_%' ESCAPE '@' "
+    if (!query.exec(QString("SELECT key FROM '%1' WHERE key LIKE 'col%@_%' ESCAPE '@' "
                        "AND key != 'column_count'")
-               .arg(metadataTable));
+               .arg(metadataTable)))
+        return fail();
     while (query.next()) {
         QString key = query.value(0).toString();
         QString s = key;
-        int column = s.remove(QRegExp("\\D")).toInt(); //extract column id
+        int column = s.remove(QRegularExpression("\\D")).toInt(); //extract column id
         if (column > fieldId) {
             columnsToDecrement.append(key);
             QString newKey = key;
@@ -909,25 +920,32 @@ void MetadataEngine::deleteField(const int fieldId, int collectionId)
 
     //write new column keys
     for (int i = 0; i < columnsToDecrement.size(); i++) {
-        query.prepare(QString("UPDATE '%1' SET key=:newKey WHERE key=:oldKey")
-                      .arg(metadataTable));
+        if (!query.prepare(QString("UPDATE '%1' SET key=:newKey WHERE key=:oldKey")
+                      .arg(metadataTable)))
+            return fail();
         query.bindValue(":newKey", decrementedColumns.at(i));
         query.bindValue(":oldKey", columnsToDecrement.at(i));
-        query.exec();
+        if (!query.exec())
+            return fail();
     }
 
     //delete column keys marked for deletion
-    query.exec(QString("DELETE FROM '%1' WHERE key='del_me'").arg(metadataTable));
+    if (!query.exec(QString("DELETE FROM '%1' WHERE key='del_me'").arg(metadataTable)))
+        return fail();
 
     //commit transaction
-    db.commit();
+    if (!db.commit())
+        return fail();
 
     //update cached metadata
     updateFieldNameCache();
 
     //notify the change
-    if (collectionId == m_currentCollectionId)
+    if (collectionId == m_currentCollectionId) {
+        emit fieldDeleted(fieldId);
         emit currentCollectionChanged();
+    }
+    return true;
 }
 
 int MetadataEngine::addContentFile(const QString &fileName,
@@ -1117,7 +1135,7 @@ QStringList MetadataEngine::getAllCollectionContentFiles(const int collectionId,
             if (!rawData.isEmpty()) {
                 if (rawData.contains(",")) { //file list type has comma separated ids
                     fileIdList.append(rawData.split(',',
-                                                    QString::SkipEmptyParts));
+                                                    Qt::SkipEmptyParts));
                 } else {
                     fileIdList.append(rawData); //img type has only one id
                 }

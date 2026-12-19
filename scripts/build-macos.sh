@@ -2,12 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-QMAKE="${QMAKE:-$(command -v qmake || true)}"
+QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake || true)}"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/build/macos}"
 
 if [[ -z "$QMAKE" || ! -x "$QMAKE" ]]; then
-    echo "Error: Qt 5 qmake not found. Set QMAKE=/path/to/qt5/bin/qmake" >&2
+    echo "Error: Qt qmake not found. Install Qt 6 or set QMAKE." >&2
     exit 1
 fi
 
@@ -17,11 +17,19 @@ MACDEPLOYQT="$QT_BIN_DIR/macdeployqt"
 mkdir -p "$BUILD_DIR"
 cd "$BUILD_DIR"
 
-"$QMAKE" "$ROOT_DIR/Rowseed.pro" CONFIG+=release CONFIG+=sdk_no_version_check
+args=(CONFIG+=release CONFIG+=sdk_no_version_check)
+if [[ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ]]; then
+    args+=("QMAKE_MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET")
+fi
+"$QMAKE" "$ROOT_DIR/Rowseed.pro" "${args[@]}"
 make -j"$JOBS"
 
-APP="$BUILD_DIR/Rowseed.app"
-if [[ "${BUNDLE_QT:-1}" == "1" && -x "$MACDEPLOYQT" ]]; then
+APP="$PWD/Rowseed.app"
+if [[ "${BUNDLE_QT:-1}" == "1" ]]; then
+    if [[ ! -x "$MACDEPLOYQT" ]]; then
+        echo "Missing $MACDEPLOYQT. Install Qt Tools or use BUNDLE_QT=0 for development." >&2
+        exit 1
+    fi
     "$MACDEPLOYQT" "$APP" -always-overwrite
 fi
 

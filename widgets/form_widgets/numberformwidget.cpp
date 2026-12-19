@@ -6,6 +6,7 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QRegularExpression>
 #include "numberformwidget.h"
 #include "../../utils/platformcolorservice.h"
 #include "../../utils/metadatapropertiesparser.h"
@@ -32,7 +33,8 @@ NumberFormWidget::NumberFormWidget(QWidget *parent) :
     m_lineEdit = new QLineEdit(this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setForegroundRole(QPalette::Mid);
+    m_fieldNameLabel->setStyleSheet("QLabel { font-size: 12px; font-weight: 600; }");
 
     //on mac disable focus rect around rounded borders
     m_lineEdit->setAttribute(Qt::WA_MacShowFocusRect, 0);
@@ -131,7 +133,7 @@ QVariant NumberFormWidget::getData() const
         notDecimal = '.';
 
     //remove all invalid characters ('e' and 'E' is for scientific notation)
-    s.remove(QRegExp(QString("[A-DF-Za-df-z\\%1]").arg(notDecimal)));
+    s.remove(QRegularExpression(QString("[A-DF-Za-df-z\\%1]").arg(notDecimal)));
 
     //toDouble handles automagically (LOL)
     //all conversions between the different formats
@@ -145,18 +147,8 @@ QVariant NumberFormWidget::getData() const
 
 bool NumberFormWidget::showHighlightSearchResults(const QString &searchString)
 {
-    bool r = m_lineEdit->text().contains(searchString, Qt::CaseInsensitive);
-    QString highLightCSS = "QLabel {"
-                           "background: yellow; }"
-                           "QLineEdit { color: red; }";
-    QString currentStyleSheet = this->styleSheet();
-    if (r) {
-        if (!currentStyleSheet.contains(highLightCSS))
-            this->setStyleSheet(currentStyleSheet.append(highLightCSS));
-    } else {
-        this->setStyleSheet(currentStyleSheet.remove(highLightCSS));
-    }
-
+    const bool r = !searchString.isEmpty() && m_lineEdit->text().contains(searchString, Qt::CaseInsensitive);
+    m_fieldNameLabel->setForegroundRole(r ? QPalette::Link : QPalette::Mid);
     return r;
 }
 

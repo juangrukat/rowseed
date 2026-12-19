@@ -23,6 +23,7 @@
 //-----------------------------------------------------------------------------
 
 class QVBoxLayout;
+class QListWidget;
 class CollectionListView;
 
 
@@ -48,8 +49,10 @@ public:
 
     /** Return the collection list item view */
     CollectionListView* getCollectionListView();
+    QListWidget *views() const { return m_views; }
 
 private:
+    QListWidget *m_views;
     QVBoxLayout *m_mainLayout;
     CollectionListView *m_collectionListView;
 };

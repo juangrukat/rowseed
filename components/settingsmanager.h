@@ -17,6 +17,7 @@
 
 #include <QtCore/QtGlobal>
 #include <QtCore/QHash>
+#include <QStringList>
 
 
 //-----------------------------------------------------------------------------
@@ -24,7 +25,6 @@
 //-----------------------------------------------------------------------------
 
 class QString;
-class QStringList;
 class QByteArray;
 class QSettings;
 class QVariant;

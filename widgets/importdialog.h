@@ -1,6 +1,6 @@
 /**
   * \class ImportDialog
-  * \brief This dialog is used to export records.
+  * \brief This dialog is used to import records.
   * \author Giorgio Wicklein - GIOWISYS Software
   * \date 15/11/2012
   */
@@ -25,7 +25,6 @@ class ImportDialog;
 }
 
 class MetadataEngine;
-class QTextStream;
 
 
 //-----------------------------------------------------------------------------
@@ -49,12 +48,6 @@ private slots:
     
 private:
     void initUiCSV();
-    QString readCSVLine(QTextStream *in,
-                        const QChar &embeddedEscape);
-    QStringList parseCSVLine(const QString &csvData,
-                             const QChar &separator,
-                             const QChar &embeddedEscape);
-
     Ui::ImportDialog *ui;
     MetadataEngine *m_metadataEngine;
     bool m_importCancelled;

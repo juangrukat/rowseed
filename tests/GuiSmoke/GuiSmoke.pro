@@ -3,7 +3,7 @@ CONFIG += console
 CONFIG -= app_bundle
 TEMPLATE = app
 
-QT += core gui sql network svg widgets printsupport multimedia testlib
+QT += core gui sql network svg widgets printsupport multimedia concurrent testlib
 
 INCLUDEPATH += $$PWD/../..
 
@@ -192,7 +192,6 @@ HEADERS += \
     $$PWD/../../widgets/upgradesuccessdialog.h
 
 FORMS += \
-    $$PWD/../../ui/emptyformwidget.ui \
     $$PWD/../../ui/textfieldwizard.ui \
     $$PWD/../../ui/addfielddialog.ui \
     $$PWD/../../ui/numberfieldwizard.ui \
@@ -216,3 +215,16 @@ FORMS += \
     $$PWD/../../widgets/upgradesuccessdialog.ui
 
 RESOURCES += $$PWD/../../resources/resources.qrc
+
+CONFIG += c++17
+greaterThan(QT_MAJOR_VERSION, 5): QT += core5compat
+
+SOURCES += $$PWD/../../components/organizer.cpp
+HEADERS += $$PWD/../../components/organizer.h
+macx {
+    OBJECTIVE_SOURCES += $$PWD/../../components/classify.mm
+    LIBS += -framework Vision
+}
+SOURCES += $$PWD/../../widgets/exploredialog.cpp
+HEADERS += $$PWD/../../widgets/exploredialog.h
+HEADERS += $$PWD/../../utils/csvreader.h

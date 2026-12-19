@@ -140,7 +140,7 @@ void DatabaseManagerTest::testGalleryCopies()
     QVERIFY(query.exec(QString("SELECT _id, \"%1\" FROM \"%2\" ORDER BY _id DESC LIMIT 1").arg(field).arg(table)));
     QVERIFY(query.next());
     const int duplicateId = query.value(0).toInt();
-    const auto ids = query.value(1).toString().split(',', QString::SkipEmptyParts);
+    const auto ids = query.value(1).toString().split(',', Qt::SkipEmptyParts);
     query.finish();
     QVERIFY(records->select());
     const auto matches = records->match(records->index(0, 0), Qt::EditRole, duplicateId, 1, Qt::MatchExactly);
@@ -169,7 +169,7 @@ void DatabaseManagerTest::testGalleryCopies()
     QVERIFY(query.exec(QString("SELECT \"%1\" FROM \"%2\" WHERE _id=1")
                        .arg(field).arg(metadata.getTableName(duplicateCollection))));
     QVERIFY(query.next());
-    const auto copiedGallery = query.value(0).toString().split(',', QString::SkipEmptyParts);
+    const auto copiedGallery = query.value(0).toString().split(',', Qt::SkipEmptyParts);
     QCOMPARE(copiedGallery.size(), 2);
     query.finish();
     const auto copiedFiles = metadata.getAllCollectionContentFiles(duplicateCollection);

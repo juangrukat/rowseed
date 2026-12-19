@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Save to Rowseed</title>
+<style>
+  :root {color-scheme: light dark; font: 14px system-ui}
+  body {width: 320px; margin: 18px}
+  h1 {font-size: 19px; margin: 0 0 14px}
+  form, label {display: grid; gap: 6px}
+  form {gap: 12px}
+  input, textarea, select, button {box-sizing: border-box; width: 100%; min-width: 0;
+    border: 1px solid #8299ab88; border-radius: 8px; padding: 9px; font: inherit}
+  label {min-width: 0; font-weight: 500}
+  input, textarea, select {font-weight: 400}
+  button {background: #00796b; color: white; cursor: pointer; font-weight: 600}
+  button:disabled {opacity: .55}
+  p {margin: 0; overflow-wrap: anywhere}
+</style>
+<h1>Save to Rowseed</h1>
+<form>
+  <label>Visual Library<select id="library" required></select></label>
+  <label>Title<input id="title" maxlength="2048" required></label>
+  <label>Page address<input id="url" type="url" maxlength="32768" required></label>
+  <label>Tags<input id="tags" placeholder="Design, reading" maxlength="2048"></label>
+  <label>Notes<textarea id="notes" rows="3" maxlength="32768"></textarea></label>
+  <button disabled>Save link</button>
+  <p role="status">Connecting to Rowseed…</p>
+</form>
+<script src="popup.js"></script>
+</html>

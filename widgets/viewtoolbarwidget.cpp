@@ -13,7 +13,7 @@
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QToolButton>
-#include <QtWidgets/QFrame>
+#include <QMenu>
 #include <QtWidgets/QPushButton>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -34,14 +34,13 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     //tool buttons
     QKeySequence newKey(QKeySequence::New);
     m_newRecordButton = new QToolButton(m_mainFrame);
-    m_newRecordButton->setText(tr("New Record"));
+    m_newRecordButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_newRecordButton->setToolTip(tr("New Record (%1)")
                                   .arg(newKey.toString(QKeySequence::NativeText)));
     m_newRecordButton->setStatusTip(tr("Create a new empty record in the current collection"));
-    m_newRecordButton->setIconSize(QSize(24, 24));
-    m_newRecordButton->setIcon(WorkspaceIcons::material("note_add"));
-    m_newRecordButton->setObjectName("toolActionLeft");
-    m_newRecordButton->setFocusPolicy(Qt::NoFocus);
+    m_newRecordButton->setText(tr("+ New record"));
+    m_newRecordButton->setObjectName("newRecord");
+    m_newRecordButton->setFocusPolicy(Qt::StrongFocus);
 
     QKeySequence duplicateKey(QString("CTRL+D"));
     m_duplicateRecordButton = new QToolButton(m_mainFrame);
@@ -52,14 +51,14 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_duplicateRecordButton->setIconSize(QSize(24, 24));
     m_duplicateRecordButton->setIcon(WorkspaceIcons::material("content_copy"));
     m_duplicateRecordButton->setObjectName("toolActionMid");
-    m_duplicateRecordButton->setFocusPolicy(Qt::NoFocus);
+    m_duplicateRecordButton->setFocusPolicy(Qt::StrongFocus);
     m_duplicateRecordButton->setShortcut(duplicateKey);
 
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     QKeySequence deleteKey(Qt::Key_Backspace);
 #else
     QKeySequence deleteKey(QKeySequence::Delete);
-#endif // Q_OS_OSX
+#endif // Q_OS_MACOS
     m_deleteRecordButton = new QToolButton(m_mainFrame);
     m_deleteRecordButton->setText(tr("Delete Record"));
     m_deleteRecordButton->setToolTip(tr("Delete Record (%1)")
@@ -68,83 +67,54 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_deleteRecordButton->setIconSize(QSize(24, 24));
     m_deleteRecordButton->setIcon(WorkspaceIcons::material("delete_outline"));
     m_deleteRecordButton->setObjectName("toolActionRight");
-    m_deleteRecordButton->setFocusPolicy(Qt::NoFocus);
+    m_deleteRecordButton->setFocusPolicy(Qt::StrongFocus);
     m_deleteRecordButton->setShortcut(deleteKey);
 
-//    //separator1
-//    QFrame *separator1 = new QFrame(m_mainFrame);
-//    separator1->setObjectName(QString::fromUtf8("separator1"));
-//    separator1->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
-//    separator1->setFrameShape(QFrame::VLine);
-//    separator1->setFrameShadow(QFrame::Raised);
-
-    QKeySequence newFieldKey(Qt::CTRL + Qt::SHIFT + Qt::Key_N);
-    m_newFieldButton = new QToolButton(m_mainFrame);
-    m_newFieldButton->setText(tr("New Field"));
-    m_newFieldButton->setToolTip(tr("New Field (%1)")
-                                  .arg(newFieldKey.toString(QKeySequence::NativeText)));
-    m_newFieldButton->setStatusTip(tr("Add a new field to the current collection"));
-    m_newFieldButton->setIconSize(QSize(24, 24));
-    m_newFieldButton->setIcon(WorkspaceIcons::material("add_box"));
-    m_newFieldButton->setObjectName("toolActionLeft");
-    m_newFieldButton->setFocusPolicy(Qt::NoFocus);
-    m_newFieldButton->setShortcut(newFieldKey);
-
-    QKeySequence dupFieldKey(Qt::CTRL + Qt::SHIFT + Qt::Key_D);
-    m_duplicateFieldButton = new QToolButton(m_mainFrame);
-    m_duplicateFieldButton->setText(tr("Duplicate Field"));
-    m_duplicateFieldButton->setToolTip(tr("Duplicate Field (%1)")
-                                       .arg(dupFieldKey.toString(QKeySequence::NativeText)));
-    m_duplicateFieldButton->setStatusTip(tr("Duplicate the selected field to the same collection"));
-    m_duplicateFieldButton->setIconSize(QSize(24, 24));
-    m_duplicateFieldButton->setIcon(WorkspaceIcons::material("library_add"));
-    m_duplicateFieldButton->setObjectName("toolActionMid");
-    m_duplicateFieldButton->setFocusPolicy(Qt::NoFocus);
-    m_duplicateFieldButton->setShortcut(dupFieldKey);
-
-#ifdef Q_OS_OSX
-    QKeySequence delFieldKey(Qt::CTRL + Qt::SHIFT + Qt::Key_Backspace);
+    m_fields = new QToolButton(m_mainFrame);
+    m_fields->setText(tr("Fields ▾"));
+    m_fields->setStyleSheet("QToolButton::menu-indicator { image: none; }");
+    m_fields->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(m_fields);
+    m_fields->setMenu(menu);
+    auto addFieldAction = [this, menu](const QString &label, const QString &icon,
+                                       QKeySequence shortcut, void (ViewToolBarWidget::*signal)()) {
+        auto *action = menu->addAction(WorkspaceIcons::material(icon), label);
+        action->setShortcut(shortcut);
+        addAction(action);
+        connect(action, &QAction::triggered, this, signal);
+    };
+    addFieldAction(tr("New field…"), "add_box", Qt::CTRL | Qt::SHIFT | Qt::Key_N,
+                   &ViewToolBarWidget::newFieldSignal);
+    addFieldAction(tr("Duplicate field"), "library_add", Qt::CTRL | Qt::SHIFT | Qt::Key_D,
+                   &ViewToolBarWidget::duplicateFieldSignal);
+#ifdef Q_OS_MACOS
+    const auto deleteFieldKey = Qt::CTRL | Qt::SHIFT | Qt::Key_Backspace;
 #else
-    QKeySequence delFieldKey(Qt::CTRL + Qt::SHIFT + Qt::Key_Delete);
-#endif // Q_OS_OSX
-    m_deleteFieldButton = new QToolButton(m_mainFrame);
-    m_deleteFieldButton->setText(tr("Delete Field"));
-    m_deleteFieldButton->setToolTip(tr("Delete Field (%1)")
-                                    .arg(delFieldKey.toString(QKeySequence::NativeText)));
-    m_deleteFieldButton->setStatusTip(tr("Remove permanently the selected field from the collection"));
-    m_deleteFieldButton->setIconSize(QSize(24, 24));
-    m_deleteFieldButton->setIcon(WorkspaceIcons::material("remove_circle_outline"));
-    m_deleteFieldButton->setObjectName("toolActionRight");
-    m_deleteFieldButton->setFocusPolicy(Qt::NoFocus);
-    m_deleteFieldButton->setShortcut(delFieldKey);
-
-//    //separator2
-//    QFrame *separator2 = new QFrame(m_mainFrame);
-//    separator2->setObjectName(QString::fromUtf8("separator2"));
-//    separator2->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
-//    separator2->setFrameShape(QFrame::VLine);
-//    separator2->setFrameShadow(QFrame::Raised);
+    const auto deleteFieldKey = Qt::CTRL | Qt::SHIFT | Qt::Key_Delete;
+#endif
+    addFieldAction(tr("Delete field…"), "remove_circle_outline", deleteFieldKey,
+                   &ViewToolBarWidget::deleteFieldSignal);
 
     //formView
-    m_formViewButton = new QPushButton(tr("FORM"), m_mainFrame);
+    m_formViewButton = new QPushButton(tr("Form"), m_mainFrame);
     m_formViewButton->setStatusTip(tr("Change current view mode to a form-like view"));
     m_formViewButton->setCheckable(true);
     m_formViewButton->setChecked(true);
-    m_formViewButton->setFocusPolicy(Qt::NoFocus);
+    m_formViewButton->setFocusPolicy(Qt::StrongFocus);
     m_formViewButton->setObjectName("viewModeActionLeft");
 
     //tableView
-    m_tableViewButton = new QPushButton(tr("TABLE"), m_mainFrame);
+    m_tableViewButton = new QPushButton(tr("Table"), m_mainFrame);
     m_tableViewButton->setStatusTip(tr("Change current view mode to a table-like view"));
     m_tableViewButton->setCheckable(true);
-    m_tableViewButton->setFocusPolicy(Qt::NoFocus);
+    m_tableViewButton->setFocusPolicy(Qt::StrongFocus);
     m_tableViewButton->setObjectName("viewModeActionMiddle");
 
     //cardView
-    m_cardViewButton = new QPushButton(tr("CARDS"), m_mainFrame);
+    m_cardViewButton = new QPushButton(tr("Cards"), m_mainFrame);
     m_cardViewButton->setStatusTip(tr("Change current view mode to a visual card grid"));
     m_cardViewButton->setCheckable(true);
-    m_cardViewButton->setFocusPolicy(Qt::NoFocus);
+    m_cardViewButton->setFocusPolicy(Qt::StrongFocus);
     m_cardViewButton->setObjectName("viewModeActionRight");
 
     //button group
@@ -153,15 +123,8 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_viewModeButtonGroup->addButton(m_tableViewButton);
     m_viewModeButtonGroup->addButton(m_cardViewButton);
 
-//    //separator3
-//    QFrame *separator3 = new QFrame(m_mainFrame);
-//    separator3->setObjectName(QString::fromUtf8("separator3"));
-//    separator3->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
-//    separator3->setFrameShape(QFrame::VLine);
-//    separator3->setFrameShadow(QFrame::Raised);
-
     //previous record
-    QKeySequence previous(Qt::CTRL + Qt::Key_Left);
+    QKeySequence previous(Qt::CTRL | Qt::Key_Left);
     m_previousRecordButton = new QToolButton(m_mainFrame);
     m_previousRecordButton->setText(tr("Previous Record"));
     m_previousRecordButton->setToolTip(tr("Previous Record (%1)")
@@ -170,11 +133,11 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_previousRecordButton->setIconSize(QSize(24, 24));
     m_previousRecordButton->setIcon(WorkspaceIcons::material("chevron_left"));
     m_previousRecordButton->setObjectName("toolActionPrevRec");
-    m_previousRecordButton->setFocusPolicy(Qt::NoFocus);
+    m_previousRecordButton->setFocusPolicy(Qt::StrongFocus);
     m_previousRecordButton->setShortcut(previous);
 
     //next record
-    QKeySequence next(Qt::CTRL + Qt::Key_Right);
+    QKeySequence next(Qt::CTRL | Qt::Key_Right);
     m_nextRecordButton = new QToolButton(m_mainFrame);
     m_nextRecordButton->setText(tr("Next Record"));
     m_nextRecordButton->setToolTip(tr("Next Record (%1)")
@@ -183,20 +146,15 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_nextRecordButton->setIconSize(QSize(24, 24));
     m_nextRecordButton->setIcon(WorkspaceIcons::material("chevron_right"));
     m_nextRecordButton->setObjectName("toolActionNextRec");
-    m_nextRecordButton->setFocusPolicy(Qt::NoFocus);
+    m_nextRecordButton->setFocusPolicy(Qt::StrongFocus);
     m_nextRecordButton->setShortcut(next);
-
-//    //separator4
-//    QFrame *separator4 = new QFrame(m_mainFrame);
-//    separator4->setObjectName(QString::fromUtf8("separator4"));
-//    separator4->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Minimum);
-//    separator4->setFrameShape(QFrame::VLine);
-//    separator4->setFrameShadow(QFrame::Raised);
 
     //search line
     m_searchLineEdit = new SearchLineEdit(m_mainFrame);
-    m_searchLineEdit->setPlaceholderText(tr("Search records..."));
-    m_searchLineEdit->setFocusPolicy(Qt::ClickFocus);
+    m_searchLineEdit->setPlaceholderText(tr("Search records"));
+    m_searchLineEdit->setMinimumWidth(128);
+    m_searchLineEdit->setAccessibleName(tr("Search records"));
+    m_searchLineEdit->setFocusPolicy(Qt::StrongFocus);
 
     //layout
     m_recordLayout = new QHBoxLayout;
@@ -204,12 +162,6 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_recordLayout->addWidget(m_duplicateRecordButton);
     m_recordLayout->addWidget(m_deleteRecordButton);
     m_recordLayout->setSpacing(2);
-
-    m_fieldLayout = new QHBoxLayout;
-    m_fieldLayout->addWidget(m_newFieldButton);
-    m_fieldLayout->addWidget(m_duplicateFieldButton);
-    m_fieldLayout->addWidget(m_deleteFieldButton);
-    m_fieldLayout->setSpacing(2);
 
     m_viewModeLayout = new QHBoxLayout;
     m_viewModeLayout->addWidget(m_formViewButton);
@@ -226,16 +178,12 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_frameLayout->setContentsMargins(10, 5, 10, 5);
     m_frameLayout->setSpacing(8);
     m_frameLayout->addLayout(m_recordLayout);
-    //m_frameLayout->addWidget(separator1);
-    m_frameLayout->addLayout(m_fieldLayout);
-    //m_frameLayout->addWidget(separator2);
+    m_frameLayout->addWidget(m_fields);
     m_frameLayout->addStretch();
     m_frameLayout->addLayout(m_viewModeLayout);
-    //m_frameLayout->addWidget(separator3);
     m_frameLayout->addStretch();
     m_frameLayout->addLayout(m_navLayout);
-    //m_frameLayout->addWidget(separator4);
-    m_frameLayout->addWidget(m_searchLineEdit);
+    m_frameLayout->addWidget(m_searchLineEdit, 2);
     m_filterPill = new QToolButton(m_mainFrame);
     m_filterPill->setToolTip(tr("Click to edit active multi-condition filter"));
     m_filterPill->setStyleSheet("QToolButton { background: palette(highlight); color: palette(highlighted-text); border-radius: 8px; padding: 4px 10px; font-weight: 600; }");
@@ -249,20 +197,20 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_clearFilterPill->setVisible(false);
     connect(m_clearFilterPill, &QToolButton::clicked, this, [this] {
         setSearchText(QString());
-        emit searchSignal(QString());
+        setSearchLineFocus();
     });
     m_frameLayout->addWidget(m_clearFilterPill);
 
-    auto *filterButton = new QToolButton(m_mainFrame);
-    filterButton->setText(tr("Filter"));
-    filterButton->setToolTip(tr("Multi-condition filter builder (Smart Collection)"));
-    m_frameLayout->addWidget(filterButton);
-    connect(filterButton, &QToolButton::clicked, this, &ViewToolBarWidget::filterBuilderRequested);
+    m_filterButton = new QToolButton(m_mainFrame);
+    m_filterButton->setText(tr("Filter"));
+    m_filterButton->setToolTip(tr("Multi-condition filter builder (Smart Collection)"));
+    m_frameLayout->addWidget(m_filterButton);
+    connect(m_filterButton, &QToolButton::clicked, this, &ViewToolBarWidget::filterBuilderRequested);
 
     auto *savedSearches = new QToolButton(m_mainFrame);
     savedSearches->setText(tr("Saved"));
-    savedSearches->setToolTip(tr("Saved searches"));
-    savedSearches->setAccessibleName(tr("Saved searches"));
+    savedSearches->setToolTip(tr("Saved views"));
+    savedSearches->setAccessibleName(tr("Saved views"));
     m_frameLayout->addWidget(savedSearches);
     connect(savedSearches, &QToolButton::clicked, this, &ViewToolBarWidget::savedSearchesRequested);
 
@@ -270,13 +218,13 @@ ViewToolBarWidget::ViewToolBarWidget(QWidget *parent) :
     m_mainLayout->addWidget(m_mainFrame);
     m_mainLayout->setContentsMargins(0,0,0,0);
 
-    //adjust button's height as toolbutton's one
-    m_formViewButton->setMinimumHeight(m_newRecordButton->height());
-    m_tableViewButton->setMinimumHeight(m_newRecordButton->height());
-    m_cardViewButton->setMinimumHeight(m_newRecordButton->height());
+    // Keep the view switcher aligned with adjacent controls.
+    m_formViewButton->setMinimumHeight(30);
+    m_tableViewButton->setMinimumHeight(30);
+    m_cardViewButton->setMinimumHeight(30);
 
     setLayout(m_mainLayout);
-    setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Maximum);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
 
     createConnections();
 }
@@ -288,6 +236,8 @@ QString ViewToolBarWidget::searchText() const
 
 void ViewToolBarWidget::setSearchText(const QString &query)
 {
+    const bool changed = query != searchText();
+    m_filterButton->setVisible(!query.startsWith("smart:"));
     if (query.startsWith("smart:")) {
         m_smartFilter = query;
         int ruleCount = 0;
@@ -303,13 +253,18 @@ void ViewToolBarWidget::setSearchText(const QString &query)
         m_filterPill->setVisible(true);
         m_clearFilterPill->setVisible(true);
         m_searchLineEdit->setVisible(false);
+        if (changed)
+            emit searchSignal(query);
         return;
     }
     m_smartFilter.clear();
     m_filterPill->setVisible(false);
     m_clearFilterPill->setVisible(false);
     m_searchLineEdit->setVisible(true);
-    m_searchLineEdit->setText(query);
+    if (m_searchLineEdit->text() != query)
+        m_searchLineEdit->setText(query); // textChanged emits searchSignal
+    else if (changed)
+        emit searchSignal(query);
 }
 
 void ViewToolBarWidget::setViewModeState(ViewMode m)
@@ -329,9 +284,9 @@ void ViewToolBarWidget::setViewModeState(ViewMode m)
 
 void ViewToolBarWidget::setSafeEditMode(const bool &safeMode)
 {
-    m_newFieldButton->setDisabled(safeMode);
-    m_duplicateFieldButton->setDisabled(safeMode);
-    m_deleteFieldButton->setDisabled(safeMode);
+    m_fields->setDisabled(safeMode);
+    for (auto *action : m_fields->menu()->actions())
+        action->setDisabled(safeMode);
 }
 
 
@@ -341,7 +296,12 @@ void ViewToolBarWidget::setSafeEditMode(const bool &safeMode)
 
 void ViewToolBarWidget::setSearchLineFocus()
 {
+    if (!m_smartFilter.isEmpty()) {
+        emit filterBuilderRequested();
+        return;
+    }
     m_searchLineEdit->setFocus();
+    m_searchLineEdit->selectAll();
 }
 
 
@@ -379,13 +339,6 @@ void ViewToolBarWidget::createConnections()
             this, SIGNAL(duplicateRecordSignal()));
     connect(m_deleteRecordButton, SIGNAL(clicked()),
             this, SIGNAL(deleteRecordSignal()));
-
-    connect(m_newFieldButton, SIGNAL(clicked()),
-            this, SIGNAL(newFieldSignal()));
-    connect(m_duplicateFieldButton, SIGNAL(clicked()),
-            this, SIGNAL(duplicateFieldSignal()));
-    connect(m_deleteFieldButton, SIGNAL(clicked()),
-            this, SIGNAL(deleteFieldSignal()));
 
     connect(m_searchLineEdit, SIGNAL(textChanged(QString)),
             this, SIGNAL(searchSignal(QString)));

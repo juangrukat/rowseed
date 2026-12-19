@@ -4,9 +4,9 @@
 #
 #-------------------------------------------------
 
-QT       += core gui sql network svg widgets printsupport multimedia
+QT       += core gui sql network svg widgets printsupport multimedia concurrent
 
-win32 {
+win32:lessThan(QT_MAJOR_VERSION, 6) {
     QT += winextras
 }
 
@@ -212,7 +212,6 @@ RESOURCES += \
     resources/resources.qrc
 
 FORMS += \
-    ui/emptyformwidget.ui \
     ui/textfieldwizard.ui \
     ui/addfielddialog.ui \
     ui/numberfieldwizard.ui \
@@ -242,3 +241,16 @@ TRANSLATIONS = stuff/translations/rowseed_de.ts \
 
 ICON = resources/images/icons/rowseed.icns # for mac
 RC_FILE = resources/rowseed.rc # for windows
+
+CONFIG += c++17
+greaterThan(QT_MAJOR_VERSION, 5): QT += core5compat
+
+SOURCES += components/organizer.cpp
+HEADERS += components/organizer.h
+macx {
+    OBJECTIVE_SOURCES += components/classify.mm
+    LIBS += -framework Vision
+}
+SOURCES += widgets/exploredialog.cpp
+HEADERS += widgets/exploredialog.h
+HEADERS += utils/csvreader.h

@@ -41,7 +41,7 @@ ProgressFormWidget::ProgressFormWidget(QWidget *parent) :
     m_ratingContainer->setVisible(false);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 12px; font-weight: 600; }");
 
     m_progressLayout = new QHBoxLayout;
     m_progressLayout->addWidget(m_spinBox);

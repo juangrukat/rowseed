@@ -20,6 +20,7 @@ TableSummaryBar::TableSummaryBar(QWidget *parent)
     layout->setSpacing(12);
 
     m_countLabel = new QLabel(this);
+    m_countLabel->setObjectName("recordCount");
     m_countLabel->setStyleSheet("font-weight: 600;");
 
     m_aggCombo = new QComboBox(this);
@@ -30,6 +31,9 @@ TableSummaryBar::TableSummaryBar(QWidget *parent)
     m_aggCombo->setFixedWidth(96);
 
     m_summaryLabel = new QLabel(this);
+    m_summaryLabel->setObjectName("aggregates");
+    m_summaryLabel->setTextFormat(Qt::PlainText);
+    m_summaryLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_summaryLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
     layout->addWidget(m_countLabel);
@@ -67,34 +71,50 @@ void TableSummaryBar::recompute()
 
     auto db = DatabaseManager::getInstance().getDatabase();
     QSqlQuery q(db);
-    int totalRows = 0;
-    if (q.exec(QString("SELECT COUNT(*) FROM \"%1\"%2").arg(table, where)) && q.next())
-        totalRows = q.value(0).toInt();
-
-    m_countLabel->setText(totalRows == 1 ? tr("1 record") : tr("%1 records").arg(totalRows));
-
     const QString fn = m_aggCombo->currentData().toString();
     const QString fnLabel = m_aggCombo->currentText();
     const int fieldCount = meta.getFieldCount(m_collectionId);
+
+    // Count and aggregate in one scan. Only request more columns when some
+    // of the first six are empty, preserving the six non-empty values limit.
+    constexpr int limit = 6;
+    QList<QPair<int, double>> values;
+    int next = 1;
+    do {
+        QStringList expressions{"COUNT(*)"};
+        QList<int> columns;
+        while (next < fieldCount && columns.size() < limit) {
+            const int col = next++;
+            const auto type = meta.getFieldType(col, m_collectionId);
+            if (type != MetadataEngine::NumericType && type != MetadataEngine::ProgressType)
+                continue;
+            columns.append(col);
+            expressions.append(QString(R"(%1(CASE WHEN TRIM(CAST("%2" AS TEXT)) != '' THEN CAST("%2" AS REAL) END))")
+                               .arg(fn).arg(col));
+        }
+        if (!q.exec(QString(R"(SELECT %1 FROM "%2"%3)").arg(expressions.join(","), table, where))
+                || !q.next()) {
+            m_countLabel->setText(tr("Summary unavailable"));
+            m_summaryLabel->clear();
+            m_aggCombo->hide();
+            return;
+        }
+        const auto count = q.value(0).toLongLong();
+        m_countLabel->setText(count == 1 ? tr("1 record") : tr("%1 records").arg(count));
+        if (!count)
+            break;
+        for (int i = 0; i < columns.size() && values.size() < limit; ++i) {
+            if (!q.isNull(i + 1))
+                values.append(qMakePair(columns.at(i), q.value(i + 1).toDouble()));
+        }
+    } while (next < fieldCount && values.size() < limit);
+
     QStringList parts;
     QLocale locale;
-
-    for (int col = 1; col < fieldCount && parts.size() < 6; ++col) {
+    for (const auto &entry : values) {
+        const int col = entry.first;
+        const double val = entry.second;
         const auto type = meta.getFieldType(col, m_collectionId);
-        if (type != MetadataEngine::NumericType && type != MetadataEngine::ProgressType)
-            continue;
-
-        const QString colExpr = QString("CAST(\"%1\" AS REAL)").arg(col);
-        const QString nonEmpty = QString("\"%1\" IS NOT NULL AND TRIM(CAST(\"%1\" AS TEXT)) != ''").arg(col);
-        const QString clause = where.isEmpty()
-                ? (" WHERE " + nonEmpty)
-                : (where + " AND " + nonEmpty);
-
-        if (!q.exec(QString("SELECT %1(%2) FROM \"%3\"%4").arg(fn, colExpr, table, clause))
-                || !q.next() || q.isNull(0))
-            continue;
-
-        const double val = q.value(0).toDouble();
         const QString name = meta.getFieldName(col, m_collectionId);
         const QString disp = meta.getFieldProperties(MetadataEngine::DisplayProperty, col, m_collectionId);
         MetadataPropertiesParser parser(disp);

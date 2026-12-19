@@ -1,94 +1,77 @@
 # Rowseed
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![Platforms](https://img.shields.io/badge/Platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](#build-from-source-macos-linux-windows)
-[![Storage](https://img.shields.io/badge/Storage-Local%20SQLite-003B57.svg)](#where-your-files-live)
-[![MCP Ready](https://img.shields.io/badge/AI--Ready-MCP%20Server-6f42c1.svg)](#supercharged-with-your-ai-assistant-mcp--local-api)
+**A local-first desktop organizer for files, projects and personal records.** Keep photos, bookmarks, receipts and tasks in one searchable workspace. Rowseed stores your data in SQLite and your attachments in a regular folder. No account is required.
 
-### The Free, Local-First Personal Database — In the Spirit of Bento & Tap Forms
+[Build Rowseed](#build-rowseed) · [Try sample data](#try-sample-data) · [Browse templates](#templates-and-fields) · [Save browser links](tools/capture/README.md) · [Automate Rowseed](#automation)
 
-**Organize everything in your life, your way — without subscriptions, cloud lock-in, or writing a single line of SQL.**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/visual-library-dark.png">
+  <img src="docs/screenshots/visual-library.png" alt="Visual Library with three botanical photo cards, favorites, ratings and saved views" width="100%">
+</picture>
 
-Remember how effortless **Mac Bento** made organizing recipes, home inventory, projects, and collections? Or love the power of **Tap Forms** — custom forms, calculated fields, linked collections, photo galleries, saved searches, and PDF reports — but want something **100% free, open-source, and stored in plain SQLite files you own forever**?
+## Start a visual library
 
-**Rowseed** brings the best of Bento and Tap Forms to a fast, native desktop app — and adds **built-in local AI assistant support (MCP)** so you can design forms, import data, or query your collections in plain English.
+1. Choose **New from Template → Visual Library** and name the collection.
+2. Drop files onto the card grid or choose **Add files**. Rowseed copies each file into the workspace and leaves the original in place.
+3. Double-click a card or press **Space** to open its form. Add comma-separated tags, a rating, a source link or notes.
+4. Press **F** to mark a favorite. Use **Favorites**, **Top rated** or **Untagged** in the sidebar to narrow the grid.
 
-<p align="center">
-  <img src="docs/screenshots/form-view.png" alt="Rowseed Form View — Home Inventory with star ratings, calculated totals, color-coded categories, photo gallery, and Markdown notes" width="100%" />
-</p>
+To keep your own combination of filters, sort order, layout and card size, choose **Saved → Save current view**. Reopen the view to see matching records.
 
-> **100% private & offline by default.** Zero accounts, zero telemetry, zero monthly fees. Everything lives in a clean, visible folder (`~/Documents/Rowseed`) powered by SQLite — back it up with Time Machine, copy it anywhere, or inspect it with any SQLite tool.
+The optional [Save to Rowseed extension](tools/capture/README.md) saves a reviewed page title, URL, tags and notes from Chrome or Brave on macOS. It stores a bookmark without downloading the page.
 
----
+## Find records and compare files
 
-## Table of Contents
-* [Visual Tour: Three Views for Every Collection](#visual-tour-three-views-for-every-collection)
-* [Why Switch from Bento, Tap Forms, Airtable, or Spreadsheets?](#why-switch-from-bento-tap-forms-airtable-or-spreadsheets)
-* [What You Can Organize (8 Built-In Templates)](#what-you-can-organize-8-built-in-templates)
-* [23 Rich Field Types](#23-rich-field-types)
-* [Supercharged With Your AI Assistant (MCP & Local API)](#supercharged-with-your-ai-assistant-mcp--local-api)
-* [Try It in 60 Seconds (Example Showcase Database)](#try-it-in-60-seconds-example-showcase-database)
-* [Where Your Files Live](#where-your-files-live)
-* [Build from Source (macOS, Linux, Windows)](#build-from-source-macos-linux-windows)
-* [License & Credits](#license--credits)
+Open **Explore** with **⌘ Shift F** on macOS or **Ctrl Shift F** on Windows and Linux. Search all collections by title, note, tag, choice label, link or filename. Double-click a result to open the original record.
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/explore-files-dark.png">
+  <img src="docs/screenshots/explore-files.png" alt="Explore showing four photos with dimensions, file sizes and workspace copy counts" width="100%">
+</picture>
 
-## Visual Tour: Three Views for Every Collection
+In **Files**, choose **Analyze files**. The **Copies** column counts identical files across the workspace, even when the current view shows only one collection. In the example, `calendula.jpg` and `Marigold.jpg` share the same content.
 
-Switch instantly with the **FORM | TABLE | CARDS** bar — every collection automatically gets all three views:
+| Action | What happens |
+| --- | --- |
+| **Exact duplicates** | Shows files with matching SHA-256 digests. The scan leaves every copy in place. |
+| **Similar images** | Compares the selected preview with other images by color and layout. Treat matches as suggestions. |
+| **Suggest tags** | On macOS, Apple Vision suggests labels locally. Review a label before applying it. |
+| **Add tag**, **Remove tag** or **Rename tag** | Select multiple records with a **Tags** text field to edit them together. Bulk changes require confirmation and cannot be undone. |
 
-### Table View — Spreadsheet Speed + Live Totals
-Sort by any column, edit inline, see color-coded categories and star ratings at a glance, and get live **Sum / Average / Min / Max** calculations in the footer bar.
+## Plan a project
 
-<p align="center">
-  <img src="docs/screenshots/table-view.png" alt="Rowseed Table View — Home Inventory with color-coded categories, star ratings, currency formatting, and live Sum footer bar" width="100%" />
-</p>
+Start with **Projects & Tasks**, add a few tasks with due dates, then open **Explore → Board**. Select a card and choose **Move selected** to update its status. Double-click a card to edit the full record.
 
-### Card View — Visual Photo Grid
-Browse movies, books, recipes, home inventory, or art collections as crisp visual cards with cover photos and key metadata.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/project-board-dark.png">
+  <img src="docs/screenshots/project-board.png" alt="Eight project tasks grouped into To Do, In Progress, Waiting and Done" width="100%">
+</picture>
 
-<p align="center">
-  <img src="docs/screenshots/card-view.png" alt="Rowseed Card View — Visual photo grid for collections" width="100%" />
-</p>
+The board uses a single-choice field, preferring **Status**. **Calendar** marks days with records. **Timeline** lists them in date order. Both use the first date field and fall back to a creation or modification timestamp.
 
----
+## Templates and fields
 
-## Why Switch from Bento, Tap Forms, Airtable, or Spreadsheets?
+Switch between **Form** for individual records, **Table** for editing and totals, and **Cards** for visual browsing. All three views share the same records.
 
-Spreadsheets break down the moment you add photos, receipts, long notes, or relationships. Cloud tools like Airtable and Notion lock your personal data behind subscriptions and internet connections. Rowseed gives you the full personal-database experience natively on your machine:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/inventory-table-dark.png">
+  <img src="docs/screenshots/inventory-table.png" alt="Home Inventory with five purchases and a summary of unit values and quantities" width="100%">
+</picture>
 
-| What Bento & Tap Forms Users Love | How Rowseed Delivers It |
-| :--- | :--- |
-| **Visual Form Designer** | Drag, drop, and resize fields directly on your form canvas — plus **1-click Quick Add** for common fields. |
-| **Form, Spreadsheet & Gallery Views** | Switch anytime with **FORM \| TABLE \| CARDS** — Master–Detail cards, sortable tables with live **Sum / Avg / Min / Max** footers, or a visual photo grid. |
-| **Rich Media & Actionable Fields** | 23 field types: photo galleries with arrow-key lightbox, video clips with thumbnails, audio recordings, star ratings, Markdown notes, and clickable Call / Mail / Web / Maps buttons. |
-| **Formulas & Linked Collections** | Auto-calculate totals (`[Unit Value] * [Quantity]`, `$today`, `$now`) and connect records across collections with **Link to Collection**. |
-| **Smart Searches & Filtering** | Instant as-you-type search plus a visual **AND/OR Filter Builder** (`Filter: 2 rules (AND) ×`) that saves into reusable **Saved Searches** with custom icons. |
-| **Print & PDF Reports** | Choose fields, sort order, and smart pagination (**Keep records together** or **One record per page**) to print or export clean PDFs. |
-| **Easy Migration from Existing Apps** | **Smart CSV Import** auto-detects numbers, currency, dates, checkboxes, URLs, emails, and phone numbers from Bento, Tap Forms, Numbers, or Excel exports. |
-| **Multiple Workspaces & Auto-Backups** | Keep *Personal*, *Work*, and *Client* databases completely separate, with **automatic rolling backups** (last 5) on quit. |
-| **Price, Privacy & Openness** | **Free & open-source (AGPLv3) forever.** Plain SQLite (`data.db`) + a normal `files/` folder. Zero subscriptions, zero telemetry. |
-| **AI-Native (MCP Built-In)** | Connect Claude, Cursor, or Antigravity over a private local socket to build collections, tidy forms, or fill in records live. |
+| Template | Example |
+| --- | --- |
+| Visual Library | Collect references, tag photos and save source links. |
+| Home Inventory | Track purchases, warranties and total value with `[Unit Value] * [Quantity]`. |
+| Projects & Tasks | Group work by status and track due dates, progress and attachments. |
+| Expense Tracker | Record amounts and categories alongside receipts. |
+| Contacts | Keep phone numbers, email addresses, locations and portraits together. |
+| Book Library | Record reading progress, ratings and notes. |
+| Movies & TV | Collect posters, trailers, reviews and watch status. |
+| Recipes | Store ingredients, steps, photos and preparation times. |
+| Vehicle Maintenance | Log service history, mileage, repair costs and invoices. |
 
----
-
-## What You Can Organize (8 Built-In Templates)
-
-Start from a blank canvas or click **New from Template...** to launch a polished collection in seconds:
-
-* **Home Inventory** — items, rooms, purchase dates, currency values, automatic totals (`[Unit Value] * [Quantity]`), warranties, and photo galleries for insurance peace of mind
-* **Contacts** — people, companies, clickable phone/email/website links, map addresses, color-coded tags, and portraits
-* **Movies & TV** — posters, genre tags, watched checkboxes, 1–10 star ratings, trailers/video clips, and Markdown reviews
-* **Book Library** — book covers, reading status, progress bars, star ratings, and reading notes
-* **Recipes** — dish photos, prep + cook time auto-totals, ratings, source links, and Markdown ingredients & steps
-* **Expense Tracker** — currency amounts, color-coded categories, receipt attachments, and live totals in Table View
-* **Projects & Tasks** — priorities, statuses, due date reminders, progress bars, and project files
-* **Vehicle Maintenance** — service history, mileage, costs, shop map locations, and receipt photos
-
----
-
-## 23 Rich Field Types
+<details>
+<summary>Build a custom collection with 23 field types</summary>
 
 | Category | Field Types |
 | :--- | :--- |
@@ -99,112 +82,88 @@ Start from a blank canvas or click **New from Template...** to launch a polished
 | **Contact & Maps** | Phone Number (Call button), Email Address (Mail button), Web Link (Open button), Location (Maps button) |
 | **Media & Attachments** | Image (single photo), Gallery (ordered photos with arrow-key Lightbox viewer), Video (ordered video clips with macOS thumbnails), File List (any documents/PDFs), Audio Recordings (record & play voice memos) |
 
----
+</details>
 
-## Supercharged With Your AI Assistant (MCP & Local API)
+## Build Rowseed
 
-Rowseed includes a built-in local workspace API and an MCP server ([tools/rowseed_mcp.py](tools/rowseed_mcp.py)) so your AI assistant can work directly inside your open Rowseed window — designing collections, arranging forms, adding/searching/updating records, attaching photos/videos/files, exporting CSV, or running SQL queries.
+Rowseed uses **C++17 and Qt 6** with qmake. The macOS development build was tested on Apple Silicon with Qt 6.12.1. Qt 5.15 remains a compatibility option. Use separate build directories for each Qt version.
 
-All communication stays strictly on your machine over a private per-user local socket (no network ports opened).
+### macOS
 
-### MCP Client Setup
-
-1. Open **Rowseed**.
-2. Make sure **Python 3.10+** and [`uv`](https://docs.astral.sh/uv/) are installed.
-3. Add this to your MCP client config (using your actual paths):
-
-```json
-{
-  "mcpServers": {
-    "rowseed": {
-      "command": "uv",
-      "args": [
-        "run",
-        "--script",
-        "/absolute/path/to/rowseed/tools/rowseed_mcp.py",
-        "--app",
-        "/Users/yourname/Applications/Rowseed.app"
-      ]
-    }
-  }
-}
-```
-
-* Some clients need the full path to `uv` (e.g. `/opt/homebrew/bin/uv`).
-* On Linux/Windows, pass the path to the `Rowseed` executable for `--app`.
-* **19 MCP tools:** `list_collections`, `describe_collection`, `create_collection`, `rename_collection`, `delete_collection`, `add_field`, `modify_field`, `delete_field`, `list_records`, `search_records`, `insert_record`, `update_record`, `delete_record`, `attach_files`, `get_form`, `preview_form`, `apply_form`, `export_csv`, `query_sql`.
-
-### Local JSON API
-
-Scripts can also talk directly to the open Rowseed app by piping a compact JSON request to `--workspace-request`:
+Install Apple Command Line Tools and Homebrew, then run these commands from the repository root.
 
 ```sh
-printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
-  ~/Applications/Rowseed.app/Contents/MacOS/Rowseed --workspace-request
+brew install qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
+make macos BUILD_DIR=build/qt6
+open build/qt6/macos/Rowseed.app
 ```
 
-See [tools/README.md](tools/README.md) for more examples.
+The build script bundles Qt and signs the app locally. If Homebrew reports a Qt 5 conflict, see the [build and deployment notes](doc/deployment/README.md). The minimum macOS version depends on the installed Qt frameworks.
 
----
+### Linux and Windows
 
-## Try It in 60 Seconds (Example Showcase Database)
+Install Qt with Core, GUI, Widgets, SQL including QSQLITE, Network, SVG, Print Support, Multimedia, Concurrent, Qt Test and Core5Compat. Core5Compat supports legacy CSV encodings.
 
-Want to see Rowseed in action with real sample data right away? Generate the bundled showcase workspace — pre-loaded with *Home Inventory*, *Favorite Recipes*, *Projects & Tasks*, and *Contacts* (the exact database shown in the screenshots above):
+**Linux** builds the executable and desktop entry in `build/qt6/linux/`.
+
+```sh
+make linux BUILD_DIR=build/qt6
+```
+
+**Windows** builds `build\windows\dist\Rowseed.exe`. Run PowerShell in a developer environment and adjust the Qt path to your installation.
+
+```powershell
+.\scripts\build-windows.ps1 -QtBin "C:\Qt\6.12.1\msvc2022_64\bin"
+```
+
+## Try sample data
+
+With Python 3 installed, create a separate workspace containing Home Inventory, Favorite Recipes, Projects & Tasks and Contacts.
 
 ```sh
 python3 tools/create_showcase_db.py --out ~/Documents/Rowseed-Showcase
 ```
 
-Then in Rowseed, choose **File → Switch Workspace → Open Workspace Folder...** and select `~/Documents/Rowseed-Showcase`.
+Choose **File → Switch Workspace → Open Workspace Folder** and select `Rowseed-Showcase`. The generator requires a new or empty destination. The screenshots also include a Visual Library and extra tasks added for the tour.
 
----
+## Storage and backups
 
-## Where Your Files Live
+The default workspace is `~/Documents/Rowseed`. Change it in **Preferences → General → Database Directory** or switch between folders from the **File** menu.
 
-By default, Rowseed stores your workspace in a visible folder at `~/Documents/Rowseed`:
-* `data.db` — standard SQLite database containing all collections in that workspace
-* `files/` — all images, galleries, videos, audio recordings, and file attachments
-* `backups/` — automatic rolling backups (last 5) created on quit when enabled
+| Path | Contents |
+| --- | --- |
+| `data.db` | SQLite database with collections, fields and records |
+| `files/` | Imported files and media attachments |
+| `backups/` | Rolling backups when automatic backups are enabled |
 
-Change or reveal your workspace folder anytime from **Preferences → General → Database Directory** (**Reveal in Finder** / **Browse...**), or jump between separate workspaces via **File → Switch Workspace**. Each workspace folder keeps its own `data.db` and `files/` completely isolated.
+To move a workspace, close Rowseed and copy the entire folder so attachments travel with their records.
 
----
+## Automation
 
-## Build from Source (macOS, Linux, Windows)
+The [MCP server](tools/rowseed_mcp.py) and local JSON API work with the workspace open in Rowseed. They can read, edit and delete records, change forms, attach files and execute SQL. Connect only trusted clients. The local socket stays on your machine. An external AI client may send information to its provider.
 
-Rowseed builds with **Qt 5.15** (Core, GUI, Widgets, SQL with `QSQLITE`, Network, SVG, Print Support, Multimedia, and Qt Test).
+[Configure an MCP client](tools/README.md) with Python 3.10+ and `uv`, or try this read-only request with the macOS build running.
 
-### macOS
 ```sh
-make macos QMAKE=/path/to/qt5/bin/qmake
+printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
+  build/qt6/macos/Rowseed.app/Contents/MacOS/Rowseed --workspace-request
 ```
-Produces a bundled, ad-hoc signed `build/macos/Rowseed.app` (using [scripts/build-macos.sh](scripts/build-macos.sh)).
 
-### Linux
+## Tests
+
+From the repository root on macOS or Linux, run the Qt suites, sample workspace test and browser integration checks. The popup tests use simulated browser APIs.
+
 ```sh
-make linux
-```
-Produces `build/linux/rowseed` and `build/linux/rowseed.desktop` (using [scripts/build-linux.sh](scripts/build-linux.sh)).
-
-### Windows (PowerShell)
-```powershell
-.\scripts\build-windows.ps1 -QtBin "C:\Qt\5.15.2\msvc2019_64\bin"
-```
-Produces a self-contained `build\windows\dist\Rowseed.exe` with Qt DLLs deployed via `windeployqt`.
-
-### Run Tests
-```sh
-make test QMAKE=/path/to/qt5/bin/qmake
-# Or with AddressSanitizer + UndefinedBehaviorSanitizer:
-make test-asan QMAKE=/path/to/qt5/bin/qmake
+make test BUILD_DIR=build/qt6
+python3 tools/test_create_showcase_db.py
+python3 tools/capture/test_capture.py
+node --test tools/capture/test_popup.js
 ```
 
-See [doc/deployment/README.md](doc/deployment/README.md) for detailed packaging notes.
+For sanitizers, run `make test-asan BUILD_DIR=build/qt6`. See [deployment notes](doc/deployment/README.md) for native messaging and image classification checks, and [upgrade research](docs/upgrade-research.md) for design decisions and known limits.
 
----
+## License and credits
 
-## License & Credits
+Rowseed is distributed under the [GNU Affero General Public License v3.0](LICENSE). Portions derive from Symphytum under the BSD 2-Clause License. See [NOTICE](NOTICE) for attribution.
 
-Rowseed is licensed under the **GNU Affero General Public License v3.0 (AGPLv3)** — see [LICENSE](LICENSE).
-
-Portions of Rowseed are derived from Symphytum (BSD 2-Clause License) — see [NOTICE](NOTICE) for full upstream attribution.
+The screenshots use [sample photographs](resources/images/sample/LICENSE) by Marcelo Corrêa, Bogdan Giuşcă and Agnieszka Kwiecień.

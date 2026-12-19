@@ -6,7 +6,13 @@
 #include <QObject>
 #include <QTemporaryDir>
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+class QAudioSource;
+using RecordingSource = QAudioSource;
+#else
 class QAudioInput;
+using RecordingSource = QAudioInput;
+#endif
 
 class AudioCapture : public QObject
 {
@@ -28,7 +34,7 @@ private:
     QTemporaryDir m_directory;
     QFile m_output;
     QAudioFormat m_format;
-    QAudioInput *m_input = nullptr;
+    RecordingSource *m_input = nullptr;
     QString m_error;
 };
 

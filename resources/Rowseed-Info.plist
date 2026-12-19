@@ -19,7 +19,7 @@
     <key>LSMinimumSystemVersion</key>
     <string>${MACOSX_DEPLOYMENT_TARGET}</string>
     <key>CFBundleIconFile</key>
-    <string>symphytum.icns</string>
+    <string>rowseed.icns</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>NSPrincipalClass</key>

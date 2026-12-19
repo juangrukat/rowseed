@@ -6,6 +6,11 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QTextCodec>
+#include <QSaveFile>
+#include <QSqlError>
+#include <memory>
+#include <QStandardPaths>
 #include "exportdialog.h"
 #include "ui_exportdialog.h"
 
@@ -138,17 +143,30 @@ void ExportDialog::exportCSVButtonClicked()
     QString terminateLine = "\r\n";
 
     //open file and set encoding
-    QFile fileCvs(fileName);
+    const auto *codec = QTextCodec::codecForName(ui->encodingCombo->currentData().toByteArray());
+    if (!codec) {
+        QMessageBox::warning(this, tr("CSV encoding"), tr("This text encoding is unavailable. Choose another encoding."));
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
+    QSaveFile fileCvs(fileName);
     if (!fileCvs.open(QFile::WriteOnly)) {
         QMessageBox::critical(this, QObject::tr("Error in CSV export"),
                               QObject::tr("Unable to create CSV file!"));
         reject();
         return;
     }
-    QTextStream out(&fileCvs);
-    out.setCodec(ui->encodingCombo->itemData(
-                     ui->encodingCombo->currentIndex())
-                 .toString().toStdString().c_str());
+    std::unique_ptr<QTextEncoder> encoder(codec->makeEncoder(QTextCodec::IgnoreHeader));
+    QString line;
+    auto writeLine = [&] {
+        const auto bytes = encoder->fromUnicode(line + terminateLine);
+        line.clear();
+        if (fileCvs.write(bytes) == bytes.size() && !encoder->hasFailure())
+            return true;
+        QMessageBox::warning(this, tr("CSV export"), tr("Could not write the file. Check the encoding and available space."));
+        ui->stackedWidget->setCurrentIndex(1);
+        return false;
+    };
 
     //get all records to export
     QString tableName = m_metadataEngine->getTableName(m_collectionId);
@@ -163,23 +181,27 @@ void ExportDialog::exportCSVButtonClicked()
     recordListString.remove(recordListString.size()-1, 1);
     QString sql = QString("SELECT * FROM %1 WHERE _id IN (%2)")
             .arg(tableName).arg(recordListString);
-    query.exec(sql);
+    if (!query.exec(sql)) {
+        QMessageBox::warning(this, tr("CSV export"), query.lastError().text());
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
 
     //generate header
     int fieldCount = m_metadataEngine->getFieldCount(m_collectionId);
     for (int i = 1; i < fieldCount; i++) { // 1 because of _id
         QString csvString = m_metadataEngine->getFieldName(i, m_collectionId);
         //if name contains " or , (for example) handle CSV escape
-        if (csvString.contains(embeddedEscape) || csvString.contains(separator)) {
+        if (csvString.contains(embeddedEscape) || csvString.contains(separator) || csvString.contains("\n") || csvString.contains("\r")) {
             csvString.replace(embeddedEscape, QString(2, embeddedEscape));
             csvString.prepend(embeddedEscape);
             csvString.append(embeddedEscape);
         }
-        out << csvString;
+        line += csvString;
         if ((i + 1) < fieldCount)
-            out << separator;
+            line += separator;
     }
-    out << terminateLine;
+    if (!writeLine()) return;
 
     //generate text
     while (query.next()) {
@@ -222,28 +244,36 @@ void ExportDialog::exportCSVButtonClicked()
             }
 
             //if name contains " or , (for example) handle CSV escape and if \n (newline)
-            if (csvString.contains(embeddedEscape) || csvString.contains(separator) || csvString.contains("\n")) {
+            if (csvString.contains(embeddedEscape) || csvString.contains(separator) || csvString.contains("\n") || csvString.contains("\r")) {
                 csvString.replace(embeddedEscape, QString(2, embeddedEscape));
                 csvString.prepend(embeddedEscape);
                 csvString.append(embeddedEscape);
             }
-            out << csvString;
+            line += csvString;
             if ((i + 1) < fieldCount)
-                out << separator;
+                line += separator;
         }
-        out << terminateLine;
+        if (!writeLine()) return;
 
         ui->progressBar->setValue(ui->progressBar->value()+1);
         qApp->processEvents();
         if (m_exportCancelled) {
-            fileCvs.close();
-            QFile::remove(fileName);
+            fileCvs.cancelWriting();
             reject();
             return;
         }
     }
 
-    fileCvs.close();
+    if (query.lastError().isValid()) {
+        QMessageBox::warning(this, tr("CSV export"), query.lastError().text());
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
+    if (!fileCvs.commit()) {
+        QMessageBox::warning(this, tr("CSV export"), fileCvs.errorString());
+        ui->stackedWidget->setCurrentIndex(1);
+        return;
+    }
     accept();
 }
 
@@ -348,7 +378,7 @@ void ExportDialog::initUiCSV()
     int defaultCodec = 0;
 #if defined(Q_OS_WIN)
     defaultCodec = 1;
-#elif defined(Q_OS_OSX)
+#elif defined(Q_OS_MACOS)
     defaultCodec = 2;
 #elif defined(Q_OS_LINUX)
     defaultCodec = 0;
@@ -492,7 +522,7 @@ QString ExportDialog::comboboxTypeItemText(const QVariant &data, int fieldId)
 
         //load items from display properties
         QStringList items = parser.getValue("items")
-                .split(',', QString::SkipEmptyParts);
+                .split(',', Qt::SkipEmptyParts);
 
         //handle default
         v = parser.getValue("default");
@@ -557,7 +587,7 @@ QString ExportDialog::filesTypeItemText(const QVariant &data, int fieldId)
 
     QString dataString = data.toString();
 
-    int fileCount = dataString.split(',', QString::SkipEmptyParts).size();
+    int fileCount = dataString.split(',', Qt::SkipEmptyParts).size();
     //opt.text = tr("%n file(s)", "", fileCount);
     //BUG workaround: investigate why it doesn't work (http://qt-project.org/doc/qt-4.8/i18n-source-translation.html#handling-plurals)
     QString countString = (fileCount == 1 )? tr("%1 file").arg(fileCount) :

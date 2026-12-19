@@ -1,4 +1,16 @@
 #include "../testworkspace.h"
+#include "../../components/organizer.h"
+#include "../../components/workspaceapi.h"
+#include "../../components/workspacesocket.h"
+#include "../../widgets/exploredialog.h"
+#include "../../utils/csvreader.h"
+#include <QCalendarWidget>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QTabBar>
+#include <QTextCodec>
+#include <QTimer>
+#include <QTreeWidget>
 
 #include "../../components/databasemanager.h"
 #include "../../components/metadataengine.h"
@@ -32,6 +44,19 @@
 #include "../../widgets/preferencesdialog.h"
 #include "../../widgets/templatedialog.h"
 
+#include "../../widgets/viewtoolbarwidget.h"
+#include "../../utils/materialtheme.h"
+#include "../../widgets/tablesummarybar.h"
+#include "../../components/collectionpreferences.h"
+#include <QAction>
+#include <QHeaderView>
+#include <QMimeData>
+#include <QDropEvent>
+#include <QUndoStack>
+#include "../../components/filemanager.h"
+#include <QToolButton>
+#include "../../views/formview/emptyformwidget.h"
+#include <QLabel>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -53,6 +78,7 @@
 #include <QStyleOptionViewItem>
 #include <QtTest/QtTest>
 #include <memory>
+#include <cmath>
 
 class GuiSmokeTest : public QObject
 {
@@ -64,6 +90,12 @@ private slots:
     void testTableViewDelegateAllTypes();
     void testAllTemplatesInMainWindow();
     void testFormulaAndCascadeEdgeCases();
+    void testFilteredSummary();
+    void testCsv();
+    void testExplore();
+    void testLibrary();
+    void testSavedViewFields();
+    void testThemeContrast();
     void testDialogsConstructAndDestroy();
     void testFormWidgetInputAndPersistenceStress();
     void testBulkRecordCreationSortFilterDeleteStress();
@@ -276,6 +308,25 @@ void GuiSmokeTest::testAllTemplatesInMainWindow()
     mainWindow.show();
     QCoreApplication::processEvents();
 
+    auto *empty = mainWindow.findChild<EmptyFormWidget *>();
+    QVERIFY(empty);
+    auto &engine = MetadataEngine::getInstance();
+    const int initial = engine.getCurrentCollectionId();
+    engine.setCurrentCollectionId(0);
+    QCoreApplication::processEvents();
+    QVERIFY(empty->isVisible());
+    auto visibleButtons = [empty] {
+        int count = 0;
+        for (auto *button : empty->findChildren<QToolButton *>())
+            count += button->isVisible() && button->isEnabled();
+        return count;
+    };
+    QCOMPARE(visibleButtons(), 3);
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "safeEditModeActionToggled", Q_ARG(bool, true)));
+    QCOMPARE(visibleButtons(), 0);
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "safeEditModeActionToggled", Q_ARG(bool, false)));
+    engine.setCurrentCollectionId(initial);
+
     // Discover how many templates exist in TemplateDialog
     int templateCount = 0;
     {
@@ -311,6 +362,8 @@ void GuiSmokeTest::testAllTemplatesInMainWindow()
         meta.setCurrentCollectionId(cid);
         QCoreApplication::processEvents();
 
+        QCOMPARE(visibleButtons(), 1);
+
         // Add a record to the collection and re-select it
         std::unique_ptr<StandardModel> m(
             qobject_cast<StandardModel *>(meta.createModel(MetadataEngine::StandardCollection, cid)));
@@ -325,6 +378,67 @@ void GuiSmokeTest::testAllTemplatesInMainWindow()
         QCoreApplication::processEvents();
     }
 
+    auto *toolbar = mainWindow.findChild<ViewToolBarWidget *>();
+    QVERIFY(toolbar);
+    auto *summary = mainWindow.findChild<TableSummaryBar *>();
+    QVERIFY(summary);
+    auto *count = summary->findChild<QLabel *>("recordCount");
+    QVERIFY(count);
+    auto *search = toolbar->findChild<QLineEdit *>();
+    QVERIFY(search);
+    meta.setCurrentCollectionId(createdIds.first());
+    auto *records = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QVERIFY(records);
+    QCOMPARE(records->rowCount(), 1);
+    QVERIFY(records->setData(records->index(0, 1), "Espresso"));
+    QVERIFY(records->submitAll());
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "cardViewModeTriggered"));
+    QSignalSpy changes(toolbar, &ViewToolBarWidget::searchSignal);
+    const QString rule = R"(smart:{"match":"AND","rules":[{"col":1,"op":"eq","val":"Coffee"}]})";
+    toolbar->setSearchText(rule);
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(count->text(), QString("0 records"));
+    QCOMPARE(records->rowCount(), 0);
+    QCOMPARE(MainWindow::getCurrentViewMode(), MainWindow::CardViewMode);
+    auto *clear = mainWindow.findChild<QPushButton *>("clearSearch");
+    QVERIFY(clear && clear->isVisible());
+    clear->click();
+    QCOMPARE(changes.count(), 2);
+    QCOMPARE(count->text(), QString("1 record"));
+    QCOMPARE(records->rowCount(), 1);
+    QVERIFY(mainWindow.findChild<CardView *>()->isVisible());
+    toolbar->setSearchText(QString(rule).replace("Coffee", "Espresso"));
+    QCOMPARE(records->rowCount(), 1);
+    QVERIFY(!records->filter().isEmpty());
+    toolbar->setSearchText("missing");
+    QCOMPARE(records->rowCount(), 0);
+    QCOMPARE(changes.count(), 4);
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "formViewModeTriggered"));
+    QVERIFY(clear->isVisible());
+    meta.setCurrentCollectionId(createdIds.last());
+    QVERIFY(toolbar->searchText().isEmpty());
+    QVERIFY(mainWindow.findChild<FormView *>()->isEnabled());
+    QVERIFY(!clear->isVisible());
+    meta.setCurrentCollectionId(createdIds.first());
+    search->setText("press");
+    records = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QVERIFY(records);
+    QCOMPARE(records->rowCount(), 1);
+    QCOMPARE(MainWindow::getCurrentViewMode(), MainWindow::FormViewMode);
+    search->setText("missing");
+    QCOMPARE(records->rowCount(), 0);
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "newRecordActionTriggered"));
+    QVERIFY(toolbar->searchText().isEmpty());
+    QCOMPARE(MainWindow::getCurrentModel()->rowCount(), 2);
+    QVERIFY(!clear->isVisible());
+
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "safeEditModeActionToggled", Q_ARG(bool, true)));
+    QCOMPARE(toolbar->actions().size(), 3);
+    for (auto *action : toolbar->actions())
+        QVERIFY(!action->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(&mainWindow, "safeEditModeActionToggled", Q_ARG(bool, false)));
+    for (auto *action : toolbar->actions())
+        QVERIFY(action->isEnabled());
     mainWindow.close();
     QCoreApplication::processEvents();
 }
@@ -574,6 +688,437 @@ void GuiSmokeTest::testFormWidgetInputAndPersistenceStress()
     formView.setModel(nullptr);
     tableView.setModel(nullptr);
     cardView.setModel(nullptr);
+}
+
+void GuiSmokeTest::testThemeContrast()
+{
+    const auto original = qApp->palette();
+    const auto style = qApp->styleSheet();
+    auto luminance = [](QColor color) {
+        auto linear = [](double c) {
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF())
+               + 0.0722 * linear(color.blueF());
+    };
+    for (const auto &mode : {"light", "dark"}) {
+        applyMaterialTheme(*qApp, mode);
+        const auto palette = qApp->palette();
+        auto contrast = [&](QPalette::ColorRole a, QPalette::ColorRole b) {
+            double x = luminance(palette.color(a)), y = luminance(palette.color(b));
+            return (qMax(x, y) + 0.05) / (qMin(x, y) + 0.05);
+        };
+        QVERIFY(contrast(QPalette::Mid, QPalette::Base) >= 4.5);
+        QVERIFY(contrast(QPalette::Highlight, QPalette::HighlightedText) >= 4.5);
+    }
+    qApp->setStyleSheet(style);
+    qApp->setPalette(original);
+}
+
+void GuiSmokeTest::testSavedViewFields()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    auto &meta = MetadataEngine::getInstance();
+    const int cid = meta.createCollection("Items", {
+        {"First", MetadataEngine::TextType, {}, {}, {}, {}},
+        {"Second", MetadataEngine::TextType, {}, {}, {}, {}},
+        {"Third", MetadataEngine::TextType, {}, {}, {}, {}}
+    });
+    QVERIFY(cid > 0);
+    meta.setCurrentCollectionId(cid);
+    const QString rule = R"(smart:{"match":"AND","rules":[{"col":2,"op":"eq","val":"Blue"}]})";
+    QVERIFY(CollectionPreferences::save(cid, "search", "Blue", {{"query", rule}, {"sort", 3}}));
+    QVERIFY(CollectionPreferences::rename(cid, "search", "Blue", "Ocean"));
+    QVERIFY(CollectionPreferences::save(cid, "search", "Existing", {{"query", "hi"}}));
+    QVERIFY(!CollectionPreferences::rename(cid, "search", "Ocean", "Existing"));
+    QVERIFY(CollectionPreferences::rename(cid, "search", "Ocean", "Blue"));
+    QSqlQuery block(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(block.exec("CREATE TEMPORARY TABLE t_backup (id INTEGER)"));
+    QVERIFY(!meta.deleteField(1));
+    QCOMPARE(meta.getFieldCount(cid), 4);
+    QCOMPARE(CollectionPreferences::load(cid, "search", "Blue").value("sort").toInt(), 3);
+    QVERIFY(block.exec("DROP TABLE t_backup"));
+    QVERIFY(meta.deleteField(1));
+    auto view = CollectionPreferences::load(cid, "search", "Blue");
+    QCOMPARE(view.value("sort").toInt(), 2);
+    QVERIFY(view.value("query").toString().contains(R"("col":1)"));
+    meta.deleteField(1);
+    view = CollectionPreferences::load(cid, "search", "Blue");
+    QCOMPARE(StandardModel::searchFilter(cid, view.value("query").toString()), QString("0"));
+    QCOMPARE(StandardModel::searchFilter(cid, "smart:bad"), QString("0"));
+    QCOMPARE(StandardModel::searchFilter(cid, R"(smart:{"rules":[{"col":1,"op":"empty"},{"col":5,"op":"eq","val":"x"}]})"), QString("0"));
+}
+
+void GuiSmokeTest::testCsv()
+{
+    QString text = "a,\"\",\"x,y\",\"he said \"\"yes\"\"\",\"line\ntwo\"\r\n\"unclosed";
+    QTextStream stream(&text, QIODevice::ReadOnly);
+    QCOMPARE(CsvReader::row(stream, ','), QStringList({"a", "", "x,y", "he said \"yes\"", "line\ntwo"}));
+    QVERIFY(CsvReader::row(stream, ',').isEmpty());
+    QVERIFY(stream.atEnd());
+    const auto codec = QTextCodec::codecForName("ISO-8859-15");
+    QVERIFY(codec);
+    const auto euro = QString::fromUtf8("Café €");
+    QCOMPARE(codec->toUnicode(codec->fromUnicode(euro)), euro);
+}
+
+void GuiSmokeTest::testExplore()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    auto &meta = MetadataEngine::getInstance();
+    QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+    for (const auto &name : {"Work", "Home"}) {
+        const int id = meta.createCollection(name, {
+            {"Title", MetadataEngine::TextType, {}, {}, {}, {}},
+            {"Tags", MetadataEngine::TextType, {}, {}, {}, {}},
+            {"Status", MetadataEngine::ComboboxType, "items:Open,Done;", {}, {}, {}},
+            {"Due", MetadataEngine::DateType, {}, {}, {}, {}}
+        });
+        QVERIFY(id > 0);
+        QVERIFY(q.exec(QString("INSERT INTO %1 (\"1\",\"2\",\"3\",\"4\") VALUES ('50%','Blue',1,'2026-12-19')").arg(meta.getTableName(id))));
+    }
+    QString error;
+    auto readPair = [&]() {
+        QList<Organizer::Record> pair;
+        for (const auto &row : Organizer::read(error))
+            if (row.name == "Home" || row.name == "Work")
+                pair << row;
+        return pair;
+    };
+    auto rows = readPair();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(rows.size(), 2);
+    QCOMPARE(rows.first().id, rows.last().id);
+    QCOMPARE(rows.first().date, QDate(2026,12,19));
+    QCOMPARE(rows.first().group, QString("Done"));
+    QVERIFY(rows.last().search.contains("50%"));
+    QVERIFY(Organizer::editTags({rows.last()}, "", "Sky").isEmpty());
+    QVERIFY(!Organizer::editTags(rows, "Blue", "Ocean").isEmpty());
+    rows = readPair();
+    QCOMPARE(rows.first().tags, QString("Blue"));
+    QCOMPARE(rows.last().tags, QString("Blue, Sky"));
+    QVERIFY(Organizer::editTags(rows, "blue", "Ocean").isEmpty());
+    QCOMPARE(readPair().last().tags, QString("Ocean, Sky"));
+
+    QVERIFY(Organizer::move(rows.first(), "0").isEmpty());
+    QCOMPARE(readPair().first().group, QString("Open"));
+    QVERIFY(!Organizer::move(rows.first(), "1").isEmpty());
+
+    ExploreDialog explorer;
+    explorer.show();
+    auto *search = explorer.findChild<QLineEdit *>("workspaceSearch");
+    auto *results = explorer.findChild<QTreeWidget *>("workspaceResults");
+    auto *tabs = explorer.findChild<QTabBar *>();
+    QVERIFY(search && results && tabs);
+    search->setText("50%");
+    QTRY_COMPARE(results->topLevelItemCount(), 2);
+    tabs->setCurrentIndex(2);
+    explorer.findChild<QCalendarWidget *>()->setSelectedDate(QDate(2026,12,19));
+    QCOMPARE(results->topLevelItemCount(), 2);
+    tabs->setCurrentIndex(3);
+    QCOMPARE(explorer.findChildren<QListWidget *>().size(), 2);
+    tabs->setCurrentIndex(4);
+    QCOMPARE(results->topLevelItem(0)->text(0), QString("2026-12-19"));
+    explorer.close();
+#ifdef Q_OS_MACOS
+    const auto flower = QFINDTESTDATA("../../resources/images/sample/calendula.jpg");
+    QVERIFY(!flower.isEmpty());
+    const auto preview = Organizer::inspect(flower).preview;
+    QVERIFY(!preview.isNull());
+    if (qEnvironmentVariableIsSet("ROWSEED_TEST_VISION")) {
+        const auto labels = Organizer::classify(preview, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        qInfo() << "Local image suggestions" << labels;
+        QVERIFY(!labels.isEmpty());
+    }
+#endif
+
+    QTemporaryDir dir;
+    QImage sample(80, 60, QImage::Format_RGB32);
+    sample.fill(Qt::red);
+    const auto path = dir.filePath("sample.png");
+    QVERIFY(sample.save(path));
+    auto original = Organizer::inspect(path);
+    QCOMPARE(original.size, sample.size());
+    QCOMPARE(original.digest.size(), 32);
+    QCOMPARE(Organizer::inspect(path).digest, original.digest);
+    sample.fill(QColor(245, 10, 10));
+    QVERIFY(sample.save(path));
+    QVERIFY(original.similar(Organizer::inspect(path)));
+    sample.fill(Qt::blue);
+    QVERIFY(sample.save(path));
+    QVERIFY(!original.similar(Organizer::inspect(path)));
+    QVERIFY(Organizer::inspect(dir.filePath("missing")).digest.isEmpty());
+}
+
+void GuiSmokeTest::testLibrary()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    (void)DatabaseManager::getInstance();
+    MainWindow window;
+    window.show();
+    TemplateDialog dialog;
+    auto *list = dialog.findChild<QListWidget *>();
+    const auto matches = list->findItems("Visual Library", Qt::MatchExactly);
+    QCOMPARE(matches.size(), 1);
+    list->setCurrentItem(matches.first());
+    dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    const int cid = dialog.createdCollectionId();
+    QVERIFY(cid > 0);
+    auto &meta = MetadataEngine::getInstance();
+    meta.setCurrentCollectionId(cid);
+    auto *views = window.findChild<QListWidget *>("savedViews");
+    QVERIFY(views);
+    QVERIFY(views->count() >= 3);
+    auto *model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QVERIFY(model);
+    for (const auto &name : {"50% blue", "500 black", "A_B", "AxB"}) {
+        model->addRecord();
+        model->select();
+        QVERIFY(model->setData(model->index(model->realRowCount()-1, 1), name));
+        QVERIFY(model->submitAll());
+    }
+    auto *toolbar = window.findChild<ViewToolBarWidget *>();
+    toolbar->setSearchText("50%");
+    QCOMPARE(model->rowCount(), 1);
+    toolbar->setSearchText("_");
+    QCOMPARE(model->rowCount(), 1);
+    toolbar->setSearchText({});
+    QCOMPARE(model->rowCount(), 4);
+    QVERIFY(model->setData(model->index(0, 2), 1));
+    QVERIFY(model->setData(model->index(1, 4), 5));
+    QVERIFY(model->submitAll());
+    auto open = [&](QString name) {
+        return QMetaObject::invokeMethod(&window, "openSavedView", Q_ARG(QString, name));
+    };
+    QVERIFY(open("Favorites"));
+    QCOMPARE(MainWindow::getCurrentViewMode(), MainWindow::CardViewMode);
+    QCOMPARE(model->rowCount(), 1);
+    QCOMPARE(model->index(0, 2).data().toInt(), 1);
+    QVERIFY(open("Top rated"));
+    QCOMPARE(model->rowCount(), 1);
+    QCOMPARE(model->index(0, 4).data().toInt(), 5);
+    QVERIFY(open("All items"));
+    QCOMPARE(model->rowCount(), 4);
+    QVERIFY(model->index(0, 0).data().toInt() > model->index(1, 0).data().toInt());
+
+    QTemporaryDir source;
+    const auto photo = source.filePath("Sample.png");
+    const auto note = source.filePath("Note.txt");
+    QImage image(640, 480, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(photo));
+    QFile text(note);
+    QVERIFY(text.open(QIODevice::WriteOnly));
+    text.write("original");
+    text.close();
+    FileManager storage;
+    QDir copies(storage.getFilesDirectory());
+    const auto before = copies.entryList(QDir::Files);
+    QVERIFY(!storage.importLibraryFiles(cid, {photo, source.filePath("missing")}).isEmpty());
+    QCOMPARE(copies.entryList(QDir::Files), before);
+    QVERIFY(model->select());
+    QCOMPARE(model->rowCount(), 4);
+    const QStringList paths{photo, note};
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(paths.first()), QUrl::fromLocalFile(paths.last())});
+    QDragEnterEvent enter(QPoint(20, 20), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(QPoint(20, 20), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&window, &drop);
+    QVERIFY(drop.isAccepted());
+    model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QCOMPARE(model->rowCount(), 6);
+    QCOMPARE(model->index(0, 1).data().toString(), QString("Note.txt"));
+    QVERIFY(!model->index(0, 7).data().toString().isEmpty());
+    QVERIFY(!model->index(1, 6).data().toString().isEmpty());
+    QCOMPARE(copies.entryList(QDir::Files).size(), before.size() + 2);
+    QVERIFY(!copies.entryList({"*.txt"}, QDir::Files).isEmpty());
+    auto *cards = window.findChild<CardView *>();
+    window.resize(1200, 760);
+    window.findChild<QSlider *>("cardSize")->setValue(260);
+    QCOMPARE(cards->cardWidth(), 260);
+    auto previewReady = [&] {
+        const auto rect = cards->visualRect(model->index(1, 1));
+        const auto pixmap = cards->viewport()->grab();
+        const auto point = QPoint(rect.center().x(), rect.top() + 60);
+        return rect.isValid() && cards->viewport()->rect().contains(point)
+               && pixmap.toImage().pixelColor(point * pixmap.devicePixelRatio()) == QColor(Qt::blue);
+    };
+    QTRY_VERIFY(previewReady());
+    const auto card = cards->visualRect(model->index(1, 1));
+    QTest::mouseClick(cards->viewport(), Qt::LeftButton, {}, QPoint(card.right()-28, card.top()+28));
+    QVERIFY(model->index(1, 2).data().toBool());
+    MainWindow::getUndoStack()->undo();
+    QVERIFY(!model->index(1, 2).data().toBool());
+    QTest::keyClick(cards, Qt::Key_F);
+    QVERIFY(model->index(1, 2).data().toBool());
+    QVERIFY(text.open(QIODevice::ReadOnly));
+    QCOMPARE(text.readAll(), QByteArray("original"));
+    QCOMPARE(QImage(photo).size(), image.size());
+    QVERIFY(QMetaObject::invokeMethod(&window, "newRecordActionTriggered"));
+    auto *form = window.findChild<FormView *>();
+    model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QVERIFY(model->index(form->getCurrentRow(), 1).data().toString().isEmpty());
+    QSqlQuery fill(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(fill.exec(QString(R"(WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1200)
+                               INSERT INTO "%1" ("1") SELECT 'Bulk ' || n FROM seq)").arg(meta.getTableName(cid))));
+    window.refreshWorkspace(cid, false);
+    toolbar->setSearchText("Bulk ");
+    model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QVERIFY(model->canFetchMore());
+    form->navigateToRecord(600);
+    QCOMPARE(form->getCurrentRow(), 600);
+    QVERIFY(QMetaObject::invokeMethod(&window, "selectAllActionTriggered"));
+    QCOMPARE(model->rowCount(), 1200);
+    QCOMPARE(form->selectionModel()->selectedIndexes().size(), 1200 * (model->columnCount() - 1));
+    const auto flower = QFINDTESTDATA("../../resources/images/sample/calendula.jpg");
+    const auto second = source.filePath("Marigold.jpg");
+    QVERIFY(QFile::copy(flower, second));
+    QVERIFY(storage.importLibraryFiles(cid, {flower, QFINDTESTDATA("../../resources/images/sample/coffea.jpg"),
+                                             QFINDTESTDATA("../../resources/images/sample/botanical.jpg"), second}).isEmpty());
+    const auto priorPalette = qApp->palette();
+    const auto priorStyle = qApp->styleSheet();
+    applyMaterialTheme(*qApp, qEnvironmentVariable("ROWSEED_TEST_THEME", "light"));
+    ExploreDialog files;
+    files.show();
+    files.findChild<QTabBar *>()->setCurrentIndex(1);
+    auto *tree = files.findChild<QTreeWidget *>("workspaceResults");
+    QVERIFY(tree->topLevelItemCount() >= 2);
+    auto *scan = files.findChild<QPushButton *>("analyzeFiles");
+    QVERIFY(scan);
+    scan->click();
+    QTRY_VERIFY(scan->isEnabled());
+    QVERIFY(!tree->topLevelItem(0)->text(2).isEmpty());
+    const auto identical = tree->findItems("Marigold.jpg", Qt::MatchExactly);
+    QCOMPARE(identical.size(), 1);
+    QCOMPARE(identical.first()->text(3), QString("2"));
+    tree->setCurrentItem(identical.first());
+    const auto selection = tree->visualItemRect(identical.first());
+    const auto rendered = tree->viewport()->grab();
+    const auto point = QPoint(tree->columnWidth(0) - 24, selection.center().y());
+    QVERIFY(tree->viewport()->rect().contains(point));
+    QCOMPARE(rendered.toImage().pixelColor(point * rendered.devicePixelRatio()), qApp->palette().highlight().color());
+    if (qEnvironmentVariableIsSet("ROWSEED_TEST_SCREENSHOT"))
+        files.grab().save(qEnvironmentVariable("ROWSEED_TEST_SCREENSHOT"));
+    bool filtered = false;
+    for (auto *filter : files.findChildren<QPushButton *>()) {
+        if (filter->text() == "Exact duplicates") {
+            filter->click();
+            QCOMPARE(tree->topLevelItemCount(), 2);
+            filtered = true;
+            filter->click();
+        }
+    }
+    QVERIFY(filtered);
+    files.close();
+    qApp->setStyleSheet(priorStyle);
+    qApp->setPalette(priorPalette);
+    auto *exploreAction = window.findChild<QAction *>("exploreWorkspace");
+    QVERIFY(exploreAction);
+    bool activated = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto *dialog = dynamic_cast<ExploreDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *tree = dialog->findChild<QTreeWidget *>("workspaceResults");
+        dialog->findChild<QLineEdit *>("workspaceSearch")->setText("Sample.png");
+        QTest::qWait(220);
+        if (tree->topLevelItemCount() == 1) {
+            activated = true;
+            tree->itemActivated(tree->topLevelItem(0), 0);
+        } else {
+            dialog->reject();
+        }
+    });
+    exploreAction->trigger();
+    QVERIFY(activated);
+    model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel());
+    QVERIFY(toolbar->searchText().isEmpty());
+    QCOMPARE(model->index(form->getCurrentRow(), 1).data().toString(), QString("Sample.png"));
+
+    auto request = [](QString method, QJsonObject args) {
+        return WorkspaceApi::execute({{"version", 1}, {"method", method}, {"params", args}}).body;
+    };
+    const auto libraries = request("list_libraries", {}).value("result").toObject().value("libraries").toArray();
+    QCOMPARE(libraries.size(), 1);
+    auto link = libraries.first().toObject();
+    QCOMPARE(link.value("id").toInt(), cid);
+    link.insert("title", "Research");
+    link.insert("tags", "design");
+    link.insert("url", "file:///secret");
+    QVERIFY(request("save_link", link).contains("error"));
+    link.insert("url", "https://example.org/document");
+    auto stale = link;
+    stale.insert("target", "another-workspace");
+    QVERIFY(request("save_link", stale).contains("error"));
+    QVERIFY(request("save_link", link).contains("result"));
+    QVERIFY(fill.exec(QString("SELECT \"1\",\"3\",\"5\" FROM %1 WHERE \"1\"='Research'").arg(meta.getTableName(cid))));
+    QVERIFY(fill.next());
+    QCOMPARE(fill.value(1).toString(), QString("design"));
+    QCOMPARE(fill.value(2).toString(), QString("https://example.org/document"));
+    QVERIFY(!fill.next());
+    // With an isolated HOME, also exercise the packaged CLI and native message framing.
+    const auto binary = qEnvironmentVariable("ROWSEED_TEST_CAPTURE");
+    if (!binary.isEmpty()) {
+        QVERIFY(QFileInfo(QDir::homePath()).fileName().startsWith("rowseed-capture-"));
+        WorkspaceSocket server;
+        QVERIFY(server.isListening());
+        QProcess process;
+        process.start("python3", {QFINDTESTDATA("../../tools/capture/host.py"), binary});
+        QVERIFY(process.waitForStarted());
+        link.insert("title", "Browser café");
+        const auto json = QJsonDocument(QJsonObject{{"method", "save_link"}, {"params", link}}).toJson(QJsonDocument::Compact);
+        const quint32 length = json.size();
+        process.write(reinterpret_cast<const char *>(&length), sizeof(length));
+        process.write(json);
+        process.closeWriteChannel();
+        QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 25000);
+        const auto response = process.readAllStandardOutput();
+        QVERIFY2(response.size() > 4, process.readAllStandardError().constData());
+        QVERIFY2(QJsonDocument::fromJson(response.mid(4)).object().value("result").toObject().value("saved").toBool(),
+                 response.mid(4).constData());
+        QVERIFY(fill.exec(QString("SELECT \"1\" FROM %1 WHERE \"1\"='Browser café'").arg(meta.getTableName(cid))));
+        QVERIFY(fill.next());
+    }
+    window.close();
+}
+
+void GuiSmokeTest::testFilteredSummary()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    auto &meta = MetadataEngine::getInstance();
+    QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(q.exec("INSERT INTO collections (name) VALUES ('Summary')"));
+    const int cid = meta.createNewCollection();
+    meta.setCurrentCollectionId(cid);
+    for (const QString &name : QStringList{"Amount", "Tax", "Unused"})
+        QVERIFY(meta.createField(name, MetadataEngine::NumericType, {}, {}, {}, cid) > 0);
+    QVERIFY(q.exec(QString(R"(INSERT INTO "%1" ("1","2") VALUES (0,4),(10,NULL),(' ',6),(100,100))")
+                   .arg(meta.getTableName(cid))));
+    TableSummaryBar bar;
+    auto *count = bar.findChild<QLabel *>("recordCount");
+    auto *summary = bar.findChild<QLabel *>("aggregates");
+    auto *combo = bar.findChild<QComboBox *>();
+    QVERIFY(count && summary && combo);
+    bar.refresh(cid, R"("2" IS NULL OR "2" < 10)");
+    QCOMPARE(count->text(), QString("3 records"));
+    const QStringList expected{"10", QLocale().toString(5.0, 'f', 2), "0", "10"};
+    for (int i = 0; i < expected.size(); ++i) {
+        combo->setCurrentIndex(i);
+        QVERIFY(summary->text().startsWith("Amount (" + combo->currentText() + "): " + expected.at(i)));
+        QVERIFY(!summary->text().contains("Unused"));
+    }
+    bar.refresh(cid, "0");
+    QCOMPARE(count->text(), QString("0 records"));
+    QVERIFY(summary->text().isEmpty());
+    bar.refresh(cid, "invalid_column");
+    QVERIFY(count->text().contains("unavailable"));
 }
 
 void GuiSmokeTest::testBulkRecordCreationSortFilterDeleteStress()

@@ -137,9 +137,9 @@ QString FormWidgetValidator::strictError(MetadataEngine::FieldType type,
         break;
     case MetadataEngine::ComboboxType: {
         MetadataPropertiesParser display(displayProperties);
-        const int itemCount = display.getValue("items").split(',', QString::SkipEmptyParts).size();
+        const int itemCount = display.getValue("items").split(',', Qt::SkipEmptyParts).size();
         if (display.getValue("multiSelect") == "1") {
-            for (const QString &part : text.split(',', QString::SkipEmptyParts)) {
+            for (const QString &part : text.split(',', Qt::SkipEmptyParts)) {
                 bool ok = false;
                 const int idx = part.trimmed().toInt(&ok);
                 if (!ok || idx < 0 || idx >= itemCount)

@@ -80,9 +80,6 @@ signals:
 
 protected slots:
     void closeEditor(QWidget *editor, QAbstractItemDelegate::EndEditHint hint);
-    void dataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight,
-                     const QVector<int> &roles);
-    void currentChanged(const QModelIndex &current, const QModelIndex &previous);
 
 protected:
     bool edit(const QModelIndex &index, EditTrigger trigger, QEvent *event);
@@ -97,9 +94,6 @@ private slots:
     void editingFinished();
 
 private:
-    /** Call fetchMore() on model until all data is loaded */
-    void modelFetchAll();
-
     /** Create actions for context menu */
     void createContextActions();
 

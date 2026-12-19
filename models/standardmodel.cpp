@@ -157,7 +157,7 @@ void StandardModel::duplicateRecord(int row)
                     && properties.getValue("video") != "1")
                 break;
             QString ids;
-            for (const auto &source : original.value(i).toString().split(',', QString::SkipEmptyParts)) {
+            for (const auto &source : original.value(i).toString().split(',', Qt::SkipEmptyParts)) {
                 const int copy = attachments.copyLocalAttachment(source.toInt());
                 if (!copy) {
                     for (int file : copiedAttachments)
@@ -241,6 +241,18 @@ bool StandardModel::removeRows(int row, int count, const QModelIndex &parent)
     return r;
 }
 
+void StandardModel::fetchThrough(QAbstractItemModel *model, int row)
+{
+    if (!model)
+        return;
+    while (model->rowCount() <= row && model->canFetchMore({})) {
+        const int previous = model->rowCount();
+        model->fetchMore({});
+        if (previous == model->rowCount())
+            break;
+    }
+}
+
 int StandardModel::realRowCount()
 {
     while(canFetchMore())
@@ -304,7 +316,7 @@ void StandardModel::recalculateRow(int row)
     }
 }
 
-QString StandardModel::searchFilter(int collection, const QString &query)
+QString StandardModel::searchFilter(int collection, const QString &query, bool literal)
 {
     if (query.isEmpty())
         return {};
@@ -312,18 +324,23 @@ QString StandardModel::searchFilter(int collection, const QString &query)
     if (query.startsWith("smart:")) {
         const auto doc = QJsonDocument::fromJson(query.mid(6).toUtf8());
         if (!doc.isObject())
-            return {};
+            return "0";
         const auto obj = doc.object();
-        const QString joiner = obj.value("match").toString() == "OR" ? " OR " : " AND ";
+        const QString match = obj.value("match").toString("AND");
+        if (match != "AND" && match != "OR")
+            return "0";
+        const QString joiner = match == "OR" ? " OR " : " AND ";
         const int fieldCount = MetadataEngine::getInstance().getFieldCount(collection);
         QStringList clauses;
         for (const auto &entry : obj.value("rules").toArray()) {
             const auto r = entry.toObject();
             const int col = r.value("col").toInt();
             if (col < 1 || col >= fieldCount)
-                continue;
+                return "0";
             const QString op = r.value("op").toString();
             const QString val = r.value("val").toString();
+            if (op != "empty" && op != "not_empty" && val.isEmpty())
+                return "0";
             const QString esc = QString(val).replace("'", "''");
             const QString colIdent = QString("\"%1\"").arg(col);
             if (op == "contains")
@@ -346,14 +363,19 @@ QString StandardModel::searchFilter(int collection, const QString &query)
                 clauses.append(QString("(%1 IS NULL OR TRIM(CAST(%1 AS TEXT)) = '')").arg(colIdent));
             else if (op == "not_empty")
                 clauses.append(QString("(%1 IS NOT NULL AND TRIM(CAST(%1 AS TEXT)) != '')").arg(colIdent));
+            else
+                return "0";
         }
-        return clauses.isEmpty() ? QString() : clauses.join(joiner);
+        return clauses.isEmpty() ? QString("0") : clauses.join(joiner);
     }
 
     QString term = query;
     if (QLocale().decimalPoint() == ',')
         term.replace(',', '.');
-    const QString escaped = QString(term).replace("'", "''");
+    QString pattern = term;
+    if (literal)
+        pattern.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+    const QString escaped = QString(pattern).replace("'", "''");
 
     auto &metadata = MetadataEngine::getInstance();
     QStringList matches;
@@ -372,7 +394,8 @@ QString StandardModel::searchFilter(int collection, const QString &query)
                 matches.append(QString("\"%1\" IN (%2)").arg(column).arg(ids.join(',')));
         } else if (type == MetadataEngine::TextType || type == MetadataEngine::NumericType ||
                    type == MetadataEngine::EmailTextType || type == MetadataEngine::URLTextType) {
-            matches.append(QString("\"%1\" LIKE '%%2%'").arg(column).arg(escaped));
+            matches.append(QString("\"%1\" LIKE '%%2%'").arg(column).arg(escaped)
+                           + (literal ? " ESCAPE '!'" : ""));
         }
     }
     return matches.isEmpty() ? QString("0") : matches.join(" OR ");

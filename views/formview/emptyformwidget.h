@@ -20,10 +20,9 @@
 // Forward declarations
 //-----------------------------------------------------------------------------
 
-namespace Ui {
-class EmptyFormWidget;
-}
-class QPushButton;
+class QAction;
+class QLabel;
+class QToolButton;
 
 
 //-----------------------------------------------------------------------------
@@ -54,13 +53,19 @@ public:
     void setState(State s);
 
     explicit EmptyFormWidget(QWidget *parent = nullptr);
-    ~EmptyFormWidget();
-    
+    void setActions(QAction *fromTemplate, QAction *blank, QAction *importAction,
+                    QAction *field, QAction *record);
+
 private:
-    Ui::EmptyFormWidget *ui;
-    QPushButton *m_templateButton;
-    QPushButton *m_importButton;
-    QPushButton *m_newRecordButton;
+    State m_state = AllMissing;
+    QLabel *m_icon;
+    QLabel *m_title;
+    QLabel *m_hint;
+    QToolButton *m_template;
+    QToolButton *m_blank;
+    QToolButton *m_import;
+    QToolButton *m_field;
+    QToolButton *m_record;
 };
 
 #endif // EMPTYFORMWIDGET_H

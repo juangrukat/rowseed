@@ -3,55 +3,26 @@ Deployment
 
 ## macOS development build and tests
 
-The macOS baseline uses Qt 5.15.19 on Apple Silicon with Apple Command Line
-Tools. Provide a Qt 5 installation with Core, GUI, Widgets, SQL with the
-`QSQLITE` plugin, Network, SVG, Print Support, Multimedia, and Qt Test. Use that
-installation's `qmake` explicitly. Homebrew's `qt@5` is one source for
-this baseline. Homebrew can refuse to install it alongside a linked
-`qtbase`, so use an isolated Qt 5 SDK if the Mac also needs Qt 6.
-
-Run these commands from the repository root with a POSIX-compatible shell.
+The development build uses Qt 6.12.1 on Apple Silicon. Install Apple Command Line Tools and the Homebrew modules below. Keep a separate build directory per toolchain. If Homebrew reports conflicting Qt 5 links, `brew unlink qt@5` leaves the Qt 5 installation available by absolute path.
 
 ```sh
-source_dir="$PWD"
-qt_qmake="/absolute/path/to/qt-5.15.19/bin/qmake"
-build_dir="$(mktemp -d)"
-"$qt_qmake" -v
-
-(
-    cd "$build_dir" &&
-    "$qt_qmake" "$source_dir/Rowseed.pro" CONFIG+=release &&
-    make -j4
-)
+brew install qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
+qmake6 -v
+make test BUILD_DIR=build/qt6
+make macos BUILD_DIR=build/qt6
+codesign --verify --deep --strict build/qt6/macos/Rowseed.app
+build/qt6/macos/Rowseed.app/Contents/MacOS/Rowseed --sqlite-version
 ```
 
-The application bundle is `$build_dir/Rowseed.app`. Run `macdeployqt` on a
-copy before moving it to a Mac without the SDK. Check the packaged driver
-with `Rowseed.app/Contents/MacOS/Rowseed --sqlite-version`. The Apple
-Silicon development package reports SQLite 3.54.1. With Homebrew Qt,
-check the transitive dependencies of the Cocoa and image plugins before
-signing. This build also needed `libbrotlicommon.1.dylib` and
-`libsharpyuv.0.dylib` in `Contents/Frameworks`. Verify a normal GUI
-launch after signing the completed bundle.
+Check the minimum OS of the installed frameworks with `otool -l` before distributing. Some Homebrew bottles on the development Mac require macOS 27. Set `MACOSX_DEPLOYMENT_TARGET=27.0` before building with those bottles. Test the oldest intended macOS version with compatible Qt binaries before widening distribution. The build script signs locally. Public distribution requires a separate release process.
 
-Build and run the six test suites in separate directories.
+For the optional Qt 5 reference use `make test BUILD_DIR=build/check5 QMAKE="$(brew --prefix qt@5)/bin/qmake"`. For local image classification checks use `ROWSEED_TEST_VISION=1 make test BUILD_DIR=build/qt6`. After packaging, run the capture integration check in an isolated home from the repository root.
 
 ```sh
-(
-    set -eu
-    for project in "$source_dir"/tests/*/*.pro; do
-        suite="$(basename "$project" .pro)"
-        suite_dir="$build_dir/tests/$suite"
-        mkdir -p "$suite_dir"
-        (
-            cd "$suite_dir"
-            "$qt_qmake" "$project"
-            make -j4
-            target="$(awk '/^TARGET[[:space:]]*=/ { print $3; exit }' "$project")"
-            QT_QPA_PLATFORM=offscreen "./$target"
-        )
-    done
-)
+home="$(mktemp -d /tmp/rowseed-capture-XXXXXXXX)"
+HOME="$home" TMPDIR="$home" QT_QPA_PLATFORM=offscreen \
+  ROWSEED_TEST_CAPTURE="$PWD/build/qt6/macos/Rowseed.app/Contents/MacOS/Rowseed" \
+  build/qt6/tests/GuiSmoke/tst_guismoketest testLibrary
 ```
 
 The database tests use temporary workspaces and settings. The backup

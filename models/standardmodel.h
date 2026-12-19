@@ -66,11 +66,12 @@ public:
      * returns the real row count by calling fetchMore() when needed
      */
     int realRowCount();
+    static void fetchThrough(QAbstractItemModel *model, int row);
 
     bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
     void recalculateRow(int row);
     QString editError() const { return m_editError; }
-    static QString searchFilter(int collection, const QString &query);
+    static QString searchFilter(int collection, const QString &query, bool literal = false);
 
 signals:
     /** Emitted after a model sort operation */

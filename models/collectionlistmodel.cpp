@@ -37,8 +37,7 @@ QVariant CollectionListModel::data(const QModelIndex &idx, int role) const
         const auto custom = WorkspaceIcons::icon(CollectionPreferences::load(collection, "form", "icon"));
         if (!custom.isNull())
             return QVariant::fromValue(custom);
-        QIcon i(":/images/icons/collectionlistitem.png");
-        return i.pixmap(16, 16);
+        return WorkspaceIcons::material("folder");
     } else {
         return QSqlTableModel::data(idx, role);
     }

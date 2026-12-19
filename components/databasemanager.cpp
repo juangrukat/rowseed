@@ -6,6 +6,7 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QStandardPaths>
 #include "databasemanager.h"
 #include "../utils/definitionholder.h"
 #include "../components/settingsmanager.h"

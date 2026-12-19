@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
-    Build and package Rowseed for Windows using Qt 5 (MSVC or MinGW).
+    Build and package Rowseed for Windows using Qt 6 (MSVC or MinGW).
 .EXAMPLE
-    .\scripts\build-windows.ps1 -QtBin "C:\Qt\5.15.2\msvc2019_64\bin"
+    .\scripts\build-windows.ps1 -QtBin "C:\Qt\6.12.1\msvc2022_64\bin"
 #>
 param(
     [string]$QtBin = "",

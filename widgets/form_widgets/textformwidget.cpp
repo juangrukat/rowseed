@@ -51,7 +51,8 @@ TextFormWidget::TextFormWidget(QWidget *parent) :
     m_sectionLine = new QFrame(this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setForegroundRole(QPalette::Mid);
+    m_fieldNameLabel->setStyleSheet("QLabel { font-size: 12px; font-weight: 600; }");
 
     //on mac disable focus rect around rounded borders
     m_lineEdit->setAttribute(Qt::WA_MacShowFocusRect, 0);
@@ -166,43 +167,20 @@ QVariant TextFormWidget::getData() const
 
 bool TextFormWidget::showHighlightSearchResults(const QString &searchString)
 {
-    bool r = getData().toString().contains(searchString, Qt::CaseInsensitive);
-    QString highLightCSS = "QLabel {"
-                           "background: yellow; }"
-                           "QLineEdit { color: red; }";
-    QString currentStyleSheet = this->styleSheet();
-    if (r) {
-        if (!currentStyleSheet.contains(highLightCSS))
-            this->setStyleSheet(currentStyleSheet.append(highLightCSS));
-
-        static QTextCharFormat defaultFormat = m_textArea->currentCharFormat();
-        m_textArea->setCurrentCharFormat(defaultFormat);
-
-        QTextDocument *document = m_textArea->document();
-        QTextCursor highlightCursor(document);
-        QTextCursor cursor(document);
-
-        cursor.beginEditBlock();
-
-        QTextCharFormat plainFormat(highlightCursor.charFormat());
-        QTextCharFormat colorFormat = plainFormat;
-        colorFormat.setForeground(Qt::red);
-
-        while (!highlightCursor.isNull() && !highlightCursor.atEnd()) {
-            highlightCursor = document->find(searchString, highlightCursor);
-
-            if (!highlightCursor.isNull()) {
-                highlightCursor.movePosition(QTextCursor::WordRight,
-                                             QTextCursor::KeepAnchor);
-                highlightCursor.mergeCharFormat(colorFormat);
-            }
+    const bool r = !searchString.isEmpty() && getData().toString().contains(searchString, Qt::CaseInsensitive);
+    m_fieldNameLabel->setForegroundRole(r ? QPalette::Link : QPalette::Mid);
+    QList<QTextEdit::ExtraSelection> matches;
+    if (r && m_multiLine) {
+        QTextCursor cursor(m_textArea->document());
+        while (!(cursor = m_textArea->document()->find(searchString, cursor)).isNull()) {
+            QTextEdit::ExtraSelection match;
+            match.cursor = cursor;
+            match.format.setBackground(palette().highlight());
+            match.format.setForeground(palette().highlightedText());
+            matches.append(match);
         }
-
-        cursor.endEditBlock();
-    } else {
-        this->setStyleSheet(currentStyleSheet.remove(highLightCSS));
     }
-
+    m_textArea->setExtraSelections(matches);
     return r;
 }
 
@@ -332,7 +310,6 @@ void TextFormWidget::validateData()
 
 void TextFormWidget::updateStyleSheet()
 {
-    QColor c = PlatformColorService::getHighlightColor();
     QString style;
 
     style.append(
@@ -411,7 +388,7 @@ void TextFormWidget::openActionLink()
         QDesktopServices::openUrl(QUrl("tel:" + dial));
     } else if (m_variant == "location") {
         const QString encoded = QString::fromUtf8(QUrl::toPercentEncoding(value));
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
         QDesktopServices::openUrl(QUrl("https://maps.apple.com/?q=" + encoded));
 #else
         QDesktopServices::openUrl(QUrl("https://www.openstreetmap.org/search?query=" + encoded));

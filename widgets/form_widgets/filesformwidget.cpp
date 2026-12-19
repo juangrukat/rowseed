@@ -24,12 +24,12 @@
 #include <QtCore/QDir>
 #include <QtCore/QProcess>
 #include <QtWidgets/QPushButton>
-#include <QtWidgets/QShortcut>
+#include <QShortcut>
 #include <QtCore/QFile>
 #include <QtCore/QDateTime>
 #include <QtWidgets/QProgressDialog>
 #include <QtWidgets/QMenu>
-#include <QtWidgets/QAction>
+#include <QAction>
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QMouseEvent>
 #include <QtWidgets/QMessageBox>
@@ -46,13 +46,16 @@
 #include <QtWidgets/QTableWidgetItem>
 #include <QtCore/QEventLoop>
 #include <QtWidgets/QApplication>
-#include <QtWidgets/QUndoStack>
+#include <QUndoStack>
 #include <QtGui/QDrag>
 #include <QDialog>
 #include <QImageReader>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMediaPlayer>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QAudioOutput>
+#endif
 #include <QSoundEffect>
 #include <QMimeDatabase>
 #include <algorithm>
@@ -133,7 +136,7 @@ FilesFormWidget::FilesFormWidget(QWidget *parent) :
     m_fieldNameLabel = new QLabel("Invalid Name", this);
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 12px; font-weight: 600; }");
 
     //no files label
     m_noFilesLabel = new QLabel(this);
@@ -285,7 +288,7 @@ void FilesFormWidget::setData(const QVariant &data)
     stopAudioPlayback();
     if (!data.isNull()) {
         QStringList idList = data.toString().split(',',
-                                                   QString::SkipEmptyParts);
+                                                   Qt::SkipEmptyParts);
 
         //table size
         int rows = idList.size();
@@ -519,7 +522,7 @@ void FilesFormWidget::removeButtonClicked()
     }
 
     //sort list so that removing from bottom to top works
-    qSort(rowList.begin(), rowList.end());
+    std::sort(rowList.begin(), rowList.end());
 
     FileManager fm(this);
     QEventLoop waitLoop(this);
@@ -679,16 +682,28 @@ void FilesFormWidget::fileItemDoubleClicked()
             }
             if (!m_player) {
                 m_player = new QMediaPlayer(this);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+                m_player->setAudioOutput(new QAudioOutput(m_player));
+                connect(m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
+                    m_stopPlaybackButton->setVisible(state == QMediaPlayer::PlayingState);
+                });
+                connect(m_player, &QMediaPlayer::errorOccurred, this,
+#else
                 connect(m_player, &QMediaPlayer::stateChanged, this, [this](QMediaPlayer::State state) {
                     m_stopPlaybackButton->setVisible(state == QMediaPlayer::PlayingState);
                 });
                 connect(m_player, QOverload<QMediaPlayer::Error>::of(&QMediaPlayer::error), this,
+#endif
                         [this](QMediaPlayer::Error error) {
                     if (error != QMediaPlayer::NoError)
                         QMessageBox::warning(this, tr("Playback"), tr("This audio clip could not be played."));
                 });
             }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+            m_player->setSource(source);
+#else
             m_player->setMedia(source);
+#endif
             m_player->play();
         } else if (m_gallery) {
             struct PhotoItem { QString name; QString path; };
@@ -903,7 +918,7 @@ void FilesFormWidget::addFileToTable(int id, int row)
         if (!thumbnail.isNull())
             icon = QIcon(thumbnail);
     }
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
     else if (m_video && info.exists()) {
         const QString thumbDir = QDir::tempPath() + "/rowseed-vthumbs";
         QDir().mkpath(thumbDir);

@@ -61,7 +61,7 @@ SearchLineEdit::SearchLineEdit(QWidget *parent)
     borderRadius = 11; //ideal everywhere is 12px, only kde's oxygen theme requires 11px
 #elif defined(Q_OS_WIN)
     borderRadius = 11;
-#elif defined(Q_OS_OSX)
+#elif defined(Q_OS_MACOS)
     borderRadius = 11;
 #endif
 

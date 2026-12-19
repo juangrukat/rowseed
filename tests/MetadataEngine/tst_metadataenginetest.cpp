@@ -421,7 +421,7 @@ void MetadataEngineTest::testFileMetadata()
     //update
     QString a = "New name.txt";
     QString b = "new_hash_md5.txt";
-    QDateTime c = QDateTime(QDate(1990,6,28));
+    QDateTime c = QDateTime(QDate(1990,6,28), QTime(0,0));
     m_metadataEngine->updateContentFile(id, a, b, c);
     s = m_metadataEngine->getContentFile(id, qFileName,
                                               qHashName, qFileAddedDate, qOriginalDirPath);

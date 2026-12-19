@@ -39,7 +39,7 @@ DateFormWidget::DateFormWidget(QWidget *parent) :
     m_lastValidDateTime = new QDateTime();
 
     //static styling
-    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 11px; font-weight: 600; }");
+    m_fieldNameLabel->setStyleSheet("QLabel { color: palette(mid); font-size: 12px; font-weight: 600; }");
     QColor c = PlatformColorService::getHighlightColor();
     QString style;
     //generate style

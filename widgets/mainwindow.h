@@ -87,7 +87,9 @@ public:
     static QUndoStack* getUndoStack();
 
 protected:
-    void closeEvent(QCloseEvent *event);
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void aboutActionTriggered();
@@ -122,7 +124,9 @@ private slots:
     void deleteFieldActionTriggered();
     void modifyFieldActionTriggered();
     void searchSlot(const QString &s);
+    void importLibraryFiles(const QStringList &paths);
     void manageSavedSearches();
+    void openSavedView(const QString &name);
     void chooseFormIcon();
     void selectAllActionTriggered();
     void backupActionTriggered();
@@ -149,6 +153,10 @@ private slots:
     void reattachModelToViewsSlot();
 
 private:
+    bool m_legacyPattern = false;
+    void refreshSavedViews();
+    void applySearch(const QString &query);
+    void updateSearchResults();
     void createActions();
     void createToolBar();
     void createDockWidget();
@@ -201,9 +209,9 @@ private:
     QMenu *m_recordsMenu;
     QMenu *m_databaseMenu;
     QMenu *m_viewMenu;
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     QMenu *m_windowMenu;
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
     QMenu *m_helpMenu;
     QAction *m_quitAction;
     QAction *m_aboutAction;
@@ -212,6 +220,7 @@ private:
     QAction *m_donateAction;
     QAction *m_newCollectionAction;
     QAction *m_newTemplateCollectionAction;
+    QAction *m_addFilesAction;
     QAction *m_duplicateCollectionAction;
     QAction *m_deleteCollectionAction;
     QAction *m_newRecordAction;
@@ -239,12 +248,14 @@ private:
     QAction *m_importAction;
     QAction *m_lockFormViewAction;
     QAction *m_safeEditModeAction;
-#ifdef Q_OS_OSX
+#ifdef Q_OS_MACOS
     QAction *m_minimizeAction;
     QAction *m_closeWindowAction;
-#endif //Q_OS_OSX
+#endif //Q_OS_MACOS
     QActionGroup *m_viewModeActionGroup;
     QStackedWidget *m_centralStackedWidget; /**< The central stackable widget of MainWindow */
+    bool m_applyingSearch = false;
+    QWidget *m_noResults = nullptr;
     QStackedWidget *m_viewStackedWidget; /**< This stacked widget is used to change
                                               between form/table view mode */
     FormView *m_formView;

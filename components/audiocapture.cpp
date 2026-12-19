@@ -1,7 +1,12 @@
 #include "audiocapture.h"
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+#include <QAudioSource>
+#include <QMediaDevices>
+#else
 #include <QAudioDeviceInfo>
 #include <QAudioInput>
+#endif
 #include <QDataStream>
 #include <QDateTime>
 #include <QDir>
@@ -21,12 +26,26 @@ AudioCapture::~AudioCapture()
 
 bool AudioCapture::start()
 {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    const auto device = QMediaDevices::defaultAudioInput();
+#else
     const auto device = QAudioDeviceInfo::defaultInputDevice();
+#endif
     if (device.isNull() || !m_directory.isValid()) {
         m_error = tr("No microphone input or recording directory is available.");
         return false;
     }
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    m_format.setSampleFormat(QAudioFormat::Int16);
+    m_format.setChannelCount(1);
+    m_format.setSampleRate(48000);
+    if (!device.isFormatSupported(m_format)) {
+        m_format = device.preferredFormat();
+        m_format.setSampleFormat(QAudioFormat::Int16);
+    }
+    if (!device.isFormatSupported(m_format)) {
+#else
     m_format.setCodec("audio/pcm");
     m_format.setSampleType(QAudioFormat::SignedInt);
     m_format.setSampleSize(16);
@@ -38,6 +57,7 @@ bool AudioCapture::start()
     if (!m_format.isValid() || m_format.codec() != "audio/pcm" ||
             m_format.byteOrder() != QAudioFormat::LittleEndian ||
             m_format.sampleSize() != 16 || m_format.sampleType() != QAudioFormat::SignedInt) {
+#endif
         m_error = tr("The selected microphone does not support 16-bit PCM capture.");
         return false;
     }
@@ -49,8 +69,8 @@ bool AudioCapture::start()
         return false;
     }
 
-    m_input = new QAudioInput(device, m_format, this);
-    connect(m_input, &QAudioInput::stateChanged, this, [this](QAudio::State state) {
+    m_input = new RecordingSource(device, m_format, this);
+    connect(m_input, &RecordingSource::stateChanged, this, [this](QAudio::State state) {
         if (state == QAudio::StoppedState && m_input->error() != QAudio::NoError) {
             QTimer::singleShot(0, this, [this] {
                 emit captureFailed(tr("Microphone capture stopped. Check microphone access and the selected device."));

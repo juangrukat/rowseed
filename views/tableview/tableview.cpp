@@ -13,7 +13,7 @@
 
 #include <QtWidgets/QHeaderView>
 #include <QtWidgets/QMenu>
-#include <QtWidgets/QAction>
+#include <QAction>
 #include <QtGui/QContextMenuEvent>
 
 
@@ -26,6 +26,9 @@ TableView::TableView(QWidget *parent) :
 {
     m_delegate = new TableViewDelegate(this);
     setItemDelegate(m_delegate);
+    horizontalHeader()->setDefaultSectionSize(132);
+    horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    horizontalHeader()->setTextElideMode(Qt::ElideRight);
     setSortingEnabled(true);
     setAlternatingRowColors(true);
     setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -38,7 +41,7 @@ TableView::TableView(QWidget *parent) :
     
 #ifdef Q_OS_WIN
     //fix wrong text color and improve default font
-    setStyleSheet("QTableView { selection-color: palette(text); font-family: Segoe UI; }");
+    setStyleSheet("QTableView { selection-color: palette(highlighted-text); font-family: Segoe UI; }");
 #endif
 }
 
@@ -92,8 +95,6 @@ void TableView::closeEditor(QWidget *editor, QAbstractItemDelegate::EndEditHint 
     QTableView::closeEditor(editor, hint);
     QModelIndex index;
 
-    modelFetchAll();
-
     switch (hint) {
     case QAbstractItemDelegate::EditNextItem:
         if (m_lastUsedRow < model()->rowCount()) {
@@ -111,6 +112,8 @@ void TableView::closeEditor(QWidget *editor, QAbstractItemDelegate::EndEditHint 
                 }
             } else { //start editing next item on next row
                 int firstLogical = header->logicalIndex(1); //1 because _id (0) is hidden
+                if (m_lastUsedRow + 1 >= model()->rowCount() && model()->canFetchMore({}))
+                    model()->fetchMore({});
                 index = model()->index(m_lastUsedRow + 1, firstLogical);
                 if (index.isValid()) {
                     setCurrentIndex(index);
@@ -133,30 +136,11 @@ void TableView::closeEditor(QWidget *editor, QAbstractItemDelegate::EndEditHint 
     }
 }
 
-void TableView::dataChanged(const QModelIndex &topLeft, const QModelIndex &bottomRight,
-                            const QVector<int> &roles)
-{
-    modelFetchAll();
-
-    QTableView::dataChanged(topLeft, bottomRight, roles);
-}
-
-void TableView::currentChanged(const QModelIndex &current, const QModelIndex &previous)
-{
-    modelFetchAll();
-
-    QTableView::currentChanged(current, previous);
-}
-
-
-//-----------------------------------------------------------------------------
 // Protected
 //-----------------------------------------------------------------------------
 
 bool TableView::edit(const QModelIndex &index, EditTrigger trigger, QEvent *event)
 {
-    modelFetchAll();
-
     //Update last used row/column only on real edit triggers
     if ((trigger != QAbstractItemView::CurrentChanged) &&
             (trigger != QAbstractItemView::NoEditTriggers)) {
@@ -278,16 +262,6 @@ void TableView::editingFinished()
 //-----------------------------------------------------------------------------
 // Private
 //-----------------------------------------------------------------------------
-
-void TableView::modelFetchAll()
-{
-    QAbstractItemModel *m = model();
-    if (m) {
-        const QModelIndex invalidIndex;
-        while (m->canFetchMore(invalidIndex))
-            m->fetchMore(invalidIndex);
-    }
-}
 
 void TableView::createContextActions()
 {

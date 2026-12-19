@@ -6,6 +6,7 @@
 // Hearders
 //-----------------------------------------------------------------------------
 
+#include <QStandardPaths>
 #include "backupdialog.h"
 #include "ui_backupdialog.h"
 #include "../components/backupmanager.h"

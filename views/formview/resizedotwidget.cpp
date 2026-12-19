@@ -23,7 +23,7 @@ ResizeDotWidget::ResizeDotWidget(QWidget *parent) :
     setContentsMargins(0, 0, 0, 0);
     label = new QLabel(this);
     layout = new QVBoxLayout(this);
-    layout->setMargin(0);
+    layout->setContentsMargins(0, 0, 0, 0);
 
     layout->addWidget(label);
     setLayout(layout);

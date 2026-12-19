@@ -79,7 +79,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
             this, SLOT(columnWidthComboChanged()));
     connect(ui->cacheImagesTableViewCheckBox, SIGNAL(stateChanged(int)),
             this, SLOT(cacheImagesTableViewCheckBoxChanged()));
-    connect(ui->hideImagesTableViewCheckBox, &QCheckBox::stateChanged,
+    connect(ui->hideImagesTableViewCheckBox, &QCheckBox::toggled,
             this, &PreferencesDialog::hideImagesTableViewCheckBoxChanged);
     connect(ui->revealDbPathButton, SIGNAL(clicked(bool)),
             this, SLOT(revealDbPathButtonClicked()));
@@ -90,7 +90,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
     connect(m_autoBackupCheckBox, &QCheckBox::toggled, this, [this](bool checked) {
         m_settingsManager->saveProperty("autoBackupOnQuit", "backup", checked);
     });
-#ifndef Q_OS_MAC
+#ifndef Q_OS_MACOS
     ui->revealDbPathButton->setText(tr("Open Folder"));
 #endif
 

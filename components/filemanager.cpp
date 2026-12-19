@@ -7,6 +7,8 @@
 //-----------------------------------------------------------------------------
 
 #include "filemanager.h"
+#include "collectionpreferences.h"
+#include <QSqlDriver>
 #include "../components/metadataengine.h"
 #include "../components/databasemanager.h"
 
@@ -152,6 +154,71 @@ QString FileManager::imageFilter()
     return tr("Images (%1)").arg(patterns.join(' '));
 }
 
+QString FileManager::importLibraryFiles(int collection, const QStringList &paths)
+{
+    if (paths.isEmpty())
+        return tr("Choose at least one local file.");
+    const auto fields = CollectionPreferences::load(collection, "library", "fields");
+    int title = 0, preview = 0, files = 0;
+    const int count = m_metadataEngine->getFieldCount(collection);
+    for (int col = 1; col < count; ++col) {
+        const int id = m_metadataEngine->stableFieldId(collection, col);
+        if (!id)
+            continue;
+        const auto type = m_metadataEngine->getFieldType(col, collection);
+        if (type == MetadataEngine::TextType && id == fields.value("title").toInt())
+            title = col;
+        if (type == MetadataEngine::FilesType && id == fields.value("preview").toInt())
+            preview = col;
+        if (type == MetadataEngine::FilesType && id == fields.value("files").toInt())
+            files = col;
+    }
+    if (!title || !preview || !files)
+        return tr("The library needs its original title, preview and file fields.");
+
+    auto db = DatabaseManager::getInstance().getDatabase();
+    const auto table = db.driver()->escapeIdentifier(m_metadataEngine->getTableName(collection), QSqlDriver::TableName);
+    QStringList copies;
+    if (!db.transaction())
+        return tr("Could not start the import.");
+    auto fail = [&](QString reason) {
+        db.rollback();
+        for (const auto &path : copies) {
+            if (!QFile::remove(path))
+                reason += tr("\nCould not remove the temporary copy at %1").arg(path);
+        }
+        return reason;
+    };
+    for (const auto &path : paths) {
+        const QFileInfo source(path);
+        auto hash = QUuid::createUuid().toString(QUuid::Id128);
+        if (!source.suffix().isEmpty())
+            hash += "." + source.suffix();
+        const auto dest = m_fileDirPath + hash;
+        if (!source.isFile() || !QFile::copy(source.absoluteFilePath(), dest))
+            return fail(tr("Could not copy %1. No records were imported.").arg(path));
+        copies.append(dest);
+        QSqlQuery q(db);
+        q.prepare("INSERT INTO files (name,hash_name,date_added,original_dir_path) VALUES (?,?,?,?)");
+        q.addBindValue(source.fileName());
+        q.addBindValue(hash);
+        q.addBindValue(QDateTime::currentDateTime());
+        q.addBindValue(source.absolutePath());
+        if (!q.exec() || q.lastInsertId().toLongLong() <= 0)
+            return fail(tr("Could not register %1.").arg(source.fileName()));
+        const auto fileId = q.lastInsertId().toString();
+        const int target = QImageReader(dest).canRead() ? preview : files;
+        q.prepare(QString(R"(INSERT INTO %1 ("%2","%3") VALUES (?,?))").arg(table).arg(title).arg(target));
+        q.addBindValue(source.fileName());
+        q.addBindValue(fileId + ",");
+        if (!q.exec())
+            return fail(tr("Could not create a record for %1.").arg(source.fileName()));
+    }
+    if (!db.commit())
+        return fail(tr("Could not save the import."));
+    return {};
+}
+
 int FileManager::copyLocalAttachment(int fileId)
 {
     QString name, stored, original;
@@ -254,7 +321,7 @@ QStringList FileManager::orphanDatabaseFileList()
                 query.exec(sql);
 
                 while(query.next()) {
-                    QStringList ids = query.value(0).toString().split(",", QString::SkipEmptyParts);
+                    QStringList ids = query.value(0).toString().split(",", Qt::SkipEmptyParts);
                     foreach (QString xs, ids) {
                         filesInRecords.append(xs);
                     }

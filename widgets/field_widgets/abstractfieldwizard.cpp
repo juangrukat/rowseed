@@ -16,8 +16,8 @@
 #include <QSqlQuery>
 #include "../mainwindow.h"
 
-#include <QtWidgets/QUndoCommand>
-#include <QtWidgets/QUndoStack>
+#include <QUndoCommand>
+#include <QUndoStack>
 
 
 //-----------------------------------------------------------------------------
