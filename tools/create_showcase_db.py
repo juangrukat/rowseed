@@ -120,10 +120,11 @@ def copy_sample_image(conn: sqlite3.Connection, src: Path, files_dir: Path, disp
 
 
 def build_showcase(output_dir: Path, repo_root: Path) -> None:
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if any(output_dir.iterdir()):
+        raise FileExistsError(f"Choose a new or empty workspace folder. {output_dir} contains files.")
     files_dir = output_dir / "files"
-    files_dir.mkdir(parents=True, exist_ok=True)
+    files_dir.mkdir()
 
     db_path = output_dir / "data.db"
     conn = sqlite3.connect(db_path)
@@ -340,4 +341,7 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     repo_root = Path(__file__).resolve().parent.parent
-    build_showcase(args.out.expanduser().resolve(), repo_root)
+    try:
+        build_showcase(args.out.expanduser().resolve(), repo_root)
+    except OSError as exc:
+        parser.error(str(exc))
