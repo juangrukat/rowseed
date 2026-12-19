@@ -2,12 +2,24 @@
 
 **A local-first desktop organizer for files, projects and personal records.** Keep photos, bookmarks, receipts and tasks in one searchable workspace. Rowseed stores your data in SQLite and your attachments in a regular folder. No account is required.
 
-[Build Rowseed](#build-rowseed) · [Try sample data](#try-sample-data) · [Browse templates](#templates-and-fields) · [Save browser links](tools/capture/README.md) · [Automate Rowseed](#automation)
+[Download Rowseed](https://github.com/juangrukat/rowseed/releases/latest) · [Build Rowseed](#build-rowseed) · [Try sample data](#try-sample-data) · [Browse templates](#templates-and-fields) · [Save browser links](tools/capture/README.md) · [Automate Rowseed](#automation)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/visual-library-dark.png">
   <img src="docs/screenshots/visual-library.png" alt="Visual Library with three botanical photo cards, favorites, ratings and saved views" width="100%">
 </picture>
+
+## Install Rowseed
+
+Choose your installer under **Assets** on the [releases page](https://github.com/juangrukat/rowseed/releases/latest). Quit Rowseed and back up your workspace folder before upgrading.
+
+| Platform | Installation |
+| --- | --- |
+| macOS 13 or later on Apple Silicon | Open the `.dmg` and drag Rowseed into Applications. |
+| Windows x64 | Run the `.exe` installer and start Rowseed from the Start menu. |
+| Ubuntu 24.04 x86-64 | Open a terminal in the download folder and run `sudo apt install ./Rowseed-*-ubuntu24.04-amd64.deb` with one version in that folder. |
+
+The Mac app is locally signed and has no Apple notarization. The Windows installer is unsigned. Both systems may show a warning. Check the download against the release’s `SHA256SUMS` before opening it. On macOS, if you trust the download and macOS blocks it, look for **Open Anyway** in **System Settings → Privacy & Security** after attempting to open the app.
 
 ## Start a visual library
 

@@ -22,6 +22,8 @@ if [[ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ]]; then
     args+=("QMAKE_MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET")
 fi
 "$QMAKE" "$ROOT_DIR/Rowseed.pro" "${args[@]}"
+# qmake omits dependencies on the version and deployment target for this file.
+rm -f Rowseed.app/Contents/Info.plist
 make -j"$JOBS"
 
 APP="$PWD/Rowseed.app"

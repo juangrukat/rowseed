@@ -1,5 +1,14 @@
 CHANGELOG
 
+Version 2.7.0
+=============
+
+- Migrated the desktop app to Qt 6 and added a Visual Library, saved views and workspace search.
+- Added template-based collections, browser bookmark capture and local file organization.
+- Expanded the optional MCP server to 31 tools, including spreadsheet inspection, previewed imports and bulk edits.
+- Added checks for stale edits, failed attachment copies and existing CSV export destinations.
+- Added packaging for macOS, Windows and Ubuntu.
+
 Version 2.6
 ===========
 
