@@ -154,7 +154,7 @@ QString FileManager::imageFilter()
     return tr("Images (%1)").arg(patterns.join(' '));
 }
 
-QString FileManager::importLibraryFiles(int collection, const QStringList &paths)
+QString FileManager::importLibraryFiles(int collection, const QStringList &paths, QList<int> *recordIds)
 {
     if (paths.isEmpty())
         return tr("Choose at least one local file.");
@@ -179,6 +179,7 @@ QString FileManager::importLibraryFiles(int collection, const QStringList &paths
     auto db = DatabaseManager::getInstance().getDatabase();
     const auto table = db.driver()->escapeIdentifier(m_metadataEngine->getTableName(collection), QSqlDriver::TableName);
     QStringList copies;
+    QList<int> added;
     if (!db.transaction())
         return tr("Could not start the import.");
     auto fail = [&](QString reason) {
@@ -213,9 +214,12 @@ QString FileManager::importLibraryFiles(int collection, const QStringList &paths
         q.addBindValue(fileId + ",");
         if (!q.exec())
             return fail(tr("Could not create a record for %1.").arg(source.fileName()));
+        added.append(q.lastInsertId().toInt());
     }
     if (!db.commit())
         return fail(tr("Could not save the import."));
+    if (recordIds)
+        *recordIds = added;
     return {};
 }
 

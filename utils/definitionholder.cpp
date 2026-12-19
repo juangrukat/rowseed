@@ -16,7 +16,7 @@
 // Static variables initialization
 //-----------------------------------------------------------------------------
 
-QString DefinitionHolder::VERSION = "2.6";
+QString DefinitionHolder::VERSION = "2.7.0";
 QString DefinitionHolder::NAME = "Rowseed";
 QString DefinitionHolder::SETTINGS_NAME = "Rowseed";
 QString DefinitionHolder::COMPANY = "Rowseed";

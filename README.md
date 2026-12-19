@@ -140,6 +140,10 @@ To move a workspace, close Rowseed and copy the entire folder so attachments tra
 
 ## Automation
 
+The [MCP import guide](tools/README.md#import-a-file) covers CSV, TSV, Excel (.xlsx), JSON and JSONL. Inspect a file, map columns and preview inserts or updates before applying them. You can also edit records in batches, open saved views and add files or links to a Visual Library.
+
+> Try asking your assistant to preview an inventory import matched by SKU, preserve existing notes when cells are blank and show the changes before saving.
+
 The [MCP server](tools/rowseed_mcp.py) and local JSON API work with the workspace open in Rowseed. They can read, edit and delete records, change forms, attach files and execute SQL. Connect only trusted clients. The local socket stays on your machine. An external AI client may send information to its provider.
 
 [Configure an MCP client](tools/README.md) with Python 3.10+ and `uv`, or try this read-only request with the macOS build running.

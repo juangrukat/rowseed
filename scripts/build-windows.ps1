@@ -61,6 +61,7 @@ try {
 
     if (Test-Path $Windeployqt) {
         & $Windeployqt --release (Join-Path $DistDir "Rowseed.exe")
+        if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
     }
 
     Write-Host "Built Windows package: $DistDir\Rowseed.exe"

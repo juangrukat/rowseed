@@ -41,9 +41,12 @@ QJsonObject exchange(const QByteArray &request)
     connection.connectToServer(socketName());
     if (!connection.waitForConnected(2000))
         return transportError("Open Rowseed before connecting to its workspace.");
-    connection.write(request + '\n');
-    if (connection.bytesToWrite() && !connection.waitForBytesWritten(responseTimeout))
-        return transportError("Could not send the request to Rowseed.");
+    if (connection.write(request + '\n') != request.size()+1)
+        return transportError("Could not queue the request.");
+    while (connection.bytesToWrite()) {
+        if (!connection.waitForBytesWritten(responseTimeout))
+            return transportError("Could not send the request to Rowseed.");
+    }
     while (!connection.canReadLine()) {
         if (!connection.waitForReadyRead(responseTimeout))
             return transportError("Rowseed did not send a complete response.");
@@ -79,7 +82,7 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                 if (!connection->canReadLine() && connection->bytesAvailable() <= maxRequest)
                     return;
 
-                const auto bytes = connection->readLine(maxRequest + 1);
+                const auto bytes = connection->readLine(maxRequest + 2);
                 WorkspaceApi::Reply reply;
                 const auto request = QJsonDocument::fromJson(bytes);
                 if (!bytes.endsWith('\n') || !request.isObject()) {
@@ -94,7 +97,8 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                         "create_collection", "rename_collection", "delete_collection",
                         "add_field", "modify_field", "delete_field",
                         "apply_form", "insert_record", "update_record", "delete_record",
-                        "attach_files", "query_sql", "save_link"
+                        "attach_files", "query_sql", "save_link", "apply_batch",
+                        "create_from_template", "import_library_files"
                     };
                     if (writeMethods.contains(method))
                         emit preparingWrite();
@@ -111,11 +115,16 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
 
 int WorkspaceSocket::sendRequest()
 {
-    QFile input;
     QFile output;
-    if (!input.open(stdin, QIODevice::ReadOnly) || !output.open(stdout, QIODevice::WriteOnly))
+    if (!output.open(stdout, QIODevice::WriteOnly))
         return 1;
-    const auto reply = exchange(input.read(maxRequest + 2).trimmed());
+    // A pipe may deliver the compact JSON in many short reads. The client closes
+    // stdin after one request. Bound the read even if the sender omits EOF.
+    QByteArray input(maxRequest + 2, '\0');
+    const auto count = std::fread(input.data(), 1, size_t(input.size()), stdin);
+    const auto reply = std::ferror(stdin) || count == size_t(input.size())
+            ? transportError("Could not read a complete request within one megabyte.")
+            : exchange(input.left(int(count)).trimmed());
     output.write(replyBytes(reply));
     output.flush();
     return reply.contains("error") ? 1 : 0;

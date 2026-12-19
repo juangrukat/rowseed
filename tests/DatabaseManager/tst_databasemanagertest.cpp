@@ -28,6 +28,7 @@ private Q_SLOTS:
     void testStrictFieldWrites();
     void testGalleryCopies();
     void testCollectionAutomation();
+    void testBatchAutomation();
     void testLegacyWorkspaceBackupRoundTrip();
 
 private:
@@ -238,6 +239,75 @@ void DatabaseManagerTest::testCollectionAutomation()
     query.prepare("DELETE FROM collections WHERE _id=?");
     query.addBindValue(id);
     QVERIFY(query.exec());
+}
+
+void DatabaseManagerTest::testBatchAutomation()
+{
+    auto call = [](QString method, QJsonObject params) {
+        return WorkspaceApi::execute({{"version",1},{"method",method},{"params",params}}).body;
+    };
+    const auto details = call("create_collection", {{"name","Orders"},{"fields", QJsonArray{
+        QJsonObject{{"name","SKU"},{"type","text"},{"required",true}},
+        QJsonObject{{"name","Stock"},{"type","number"},{"strict",true}},
+        QJsonObject{{"name","Receipts"},{"type","files"}}}}}).value("result").toObject();
+    const int id = details.value("id").toInt();
+    const auto fields = details.value("fields").toArray();
+    const auto sku = fields.at(0).toObject().value("id").toInt();
+    const auto stock = QString::number(fields.at(1).toObject().value("id").toInt());
+    auto row = [&](QString name, QString quantity) {
+        return QJsonObject{{"values",QJsonObject{{QString::number(sku), name},{stock,quantity}}}};
+    };
+    auto records = [&] {
+        return call("list_records", {{"collection_id",id}}).value("result").toObject().value("records").toArray();
+    };
+    QJsonObject batch{{"collection_id",id},{"match_field_id",sku},{"rows",QJsonArray{row("A","1"),row("B","2")}}};
+    auto preview = call("preview_batch",batch).value("result").toObject();
+    QCOMPARE(preview.value("inserts").toInt(),2);
+    QVERIFY(records().isEmpty());
+    QVERIFY(call("apply_batch",batch).contains("error"));
+    batch.insert("preview_token",preview.value("preview_token"));
+    QVERIFY(call("apply_batch",batch).contains("result"));
+    QCOMPARE(records().size(),2);
+    QVERIFY(call("apply_batch",batch).contains("error"));
+    batch.remove("preview_token");
+    batch.insert("rows",QJsonArray{row("A","3"),row("B","bad")});
+    QVERIFY(call("preview_batch",batch).contains("error"));
+    QCOMPARE(records().first().toObject().value("values").toObject().value(stock).toVariant().toInt(),1);
+    batch.insert("rows",QJsonArray{row("A","3"),row("A","4")});
+    QVERIFY(call("preview_batch",batch).contains("error"));
+    batch.insert("rows",QJsonArray{row("A","3"),row("C","4")});
+    preview = call("preview_batch",batch).value("result").toObject();
+    QCOMPARE(preview.value("updates").toInt(),1);
+    QCOMPARE(preview.value("inserts").toInt(),1);
+    batch.insert("preview_token",preview.value("preview_token"));
+    const auto record = records().first().toObject();
+    QVERIFY(call("update_record",{{"collection_id",id},{"record_id",record.value("id")},
+                                   {"values",QJsonObject{{stock,9}}}}).contains("result"));
+    QVERIFY(call("apply_batch",batch).contains("error"));
+    QCOMPARE(records().size(),2);
+    QCOMPARE(records().first().toObject().value("values").toObject().value(stock).toVariant().toInt(),9);
+    QTemporaryDir source;
+    QFile note(source.filePath("note.txt"));
+    QVERIFY(note.open(QIODevice::WriteOnly));
+    note.write("sample");
+    note.close();
+    const auto before = QDir(FileManager().getFilesDirectory()).entryList(QDir::Files);
+    QJsonObject attach{{"collection_id",id},{"record_id",record.value("id")},
+                       {"field_id",fields.at(2).toObject().value("id")},
+                       {"paths",QJsonArray{note.fileName(),source.filePath("missing")}}};
+    QVERIFY(call("attach_files",attach).contains("error"));
+    QCOMPARE(QDir(FileManager().getFilesDirectory()).entryList(QDir::Files),before);
+    QVERIFY(call("export_csv",{{"collection_id",id},{"output_path",note.fileName()}}).contains("error"));
+    QVERIFY(note.open(QIODevice::ReadOnly));
+    QCOMPARE(note.readAll(),QByteArray("sample"));
+    QSqlQuery guard(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(guard.exec(QString("CREATE TEMP TRIGGER prevent_delete BEFORE DELETE ON collections "
+                               "WHEN OLD._id=%1 BEGIN SELECT RAISE(ABORT, 'blocked'); END").arg(id)));
+    QVERIFY(call("delete_collection",{{"collection_id",id}}).contains("error"));
+    QCOMPARE(records().size(), 2);
+    QVERIFY(guard.exec("DROP TRIGGER prevent_delete"));
+    QVERIFY(call("delete_collection",{{"collection_id",id}}).contains("result"));
+    QVERIFY(call("describe_collection",{{"collection_id",id}}).contains("error"));
 }
 
 void DatabaseManagerTest::testLegacyWorkspaceBackupRoundTrip()

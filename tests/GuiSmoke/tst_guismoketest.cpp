@@ -91,6 +91,7 @@ private slots:
     void testAllTemplatesInMainWindow();
     void testFormulaAndCascadeEdgeCases();
     void testFilteredSummary();
+    void testMcp();
     void testCsv();
     void testExplore();
     void testLibrary();
@@ -748,6 +749,29 @@ void GuiSmokeTest::testSavedViewFields()
     QCOMPARE(StandardModel::searchFilter(cid, view.value("query").toString()), QString("0"));
     QCOMPARE(StandardModel::searchFilter(cid, "smart:bad"), QString("0"));
     QCOMPARE(StandardModel::searchFilter(cid, R"(smart:{"rules":[{"col":1,"op":"empty"},{"col":5,"op":"eq","val":"x"}]})"), QString("0"));
+}
+
+void GuiSmokeTest::testMcp()
+{
+    if (qEnvironmentVariableIsEmpty("ROWSEED_TEST_MCP"))
+        QSKIP("Run tools/test_mcp.sh for isolated stdio integration.");
+    QVERIFY(QFileInfo(QDir::homePath()).fileName().startsWith("rowseed-mcp-"));
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    (void)DatabaseManager::getInstance();
+    MainWindow window;
+    window.show();
+    WorkspaceSocket server;
+    QVERIFY(server.isListening());
+    connect(&server, &WorkspaceSocket::workspaceChanged, &window, &MainWindow::refreshWorkspace);
+    connect(&server, &WorkspaceSocket::preparingWrite, &window, [&window] { window.setFocus(); });
+    QProcess process;
+    process.setProcessChannelMode(QProcess::ForwardedChannels);
+    process.start("uv", {"run", "--script", QFINDTESTDATA("../../tools/test_mcp.py")});
+    QVERIFY(process.waitForStarted());
+    QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 120000);
+    QCOMPARE(process.exitCode(), 0);
+    window.close();
 }
 
 void GuiSmokeTest::testCsv()

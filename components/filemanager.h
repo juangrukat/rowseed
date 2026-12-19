@@ -74,7 +74,7 @@ public:
     static QPixmap imagePreview(const QString &filePath, const QSize &maximum);
     static QString imageFilter();
     // One record per local file. Empty result means the whole batch committed.
-    QString importLibraryFiles(int collection, const QStringList &paths);
+    QString importLibraryFiles(int collection, const QStringList &paths, QList<int> *recordIds = nullptr);
     int copyLocalAttachment(int fileId);
     void discardLocalAttachment(int fileId);
 

@@ -1,0 +1,270 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["mcp>=1.20,<2", "openpyxl>=3.1,<4", "defusedxml>=0.7,<1"]
+# ///
+"""Run only from GuiSmokeTest::testMcp against its temporary app and socket."""
+
+import asyncio
+import json
+import os
+import tempfile
+from pathlib import Path
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from openpyxl import Workbook
+
+
+async def exercise(client, folder):
+    invoked = set()
+
+    async def call(name, /, *, failure=None, **arguments):
+        invoked.add(name)
+        response = await client.call_tool(name, arguments)
+        message = response.content[0].text
+        if failure:
+            assert response.isError and failure in message, (name, failure, message)
+            return
+        assert not response.isError, (name, message)
+        return json.loads(message)
+
+    await client.initialize()
+    tools = {tool.name for tool in (await client.list_tools()).tools}
+    assert {"inspect_import", "import_records", "batch_records", "get_record", "search_workspace"} <= tools, (
+        tools
+    )
+    print(f"Discovered {len(tools)} MCP tools", flush=True)
+    fields = [
+        {"name": "SKU", "type": "text", "required": True},
+        {"name": "Stock", "type": "number", "strict": True},
+        {"name": "Notes", "type": "text"},
+        {"name": "State", "type": "choice", "choices": ["Open", "Done"]},
+        {"name": "Ready", "type": "checkbox"},
+        {"name": "Due", "type": "date"},
+    ]
+    schema = await call("create_collection", name="Inventory", fields=fields)
+    cid = schema["id"]
+    keys = {f["name"]: str(f["id"]) for f in schema["fields"]}
+    csv = folder / "orders.csv"
+    csv.write_text(
+        '\ufeffCode,Stock,Notes,State,Ready,Due\n001,2,"Café, blue\nsecond line",Open,yes,2026-12-19\n',
+        encoding="utf-8",
+    )
+    data = {"path": str(csv), "collection_id": cid, "mapping": {"Code": "SKU"}, "match_field": "SKU"}
+    inspection = await call("inspect_import", path=str(csv))
+    assert inspection["row_count"] == 1 and inspection["sample"][0]["Code"] == "001"
+    assert [f["type"] for f in inspection["suggested_fields"]] == [
+        "text",
+        "number",
+        "text",
+        "text",
+        "checkbox",
+        "date",
+    ]
+    await call("import_records", collection_id=cid, path=str(csv), failure="Code")
+    bad = folder / "bad.csv"
+    for content, reason in [
+        ("SKU,sku\n1,2", "unique"),
+        ('SKU,Stock\n"unfinished', "unexpected end"),
+        ("SKU,Stock\n001", "cells"),
+    ]:
+        bad.write_text(content)
+        await call("inspect_import", path=str(bad), failure=reason)
+    plan = await call("import_records", **data)
+    assert plan["inserts"] == 1 and not plan["applied"]
+    assert not (await call("list_records", collection_id=cid))["records"]
+    saved = await call("import_records", **data, preview_token=plan["preview_token"])
+    rid = saved["record_ids"][0]
+    await call("import_records", **data, preview_token=plan["preview_token"], failure="conflict")
+    first = await call("get_record", collection_id=cid, record_id=rid)
+    assert first["values"][keys["SKU"]] == "001"
+    assert first["values"][keys["Notes"]] == "Café, blue\nsecond line"
+    assert int(first["values"][keys["Ready"]]) == 1
+    assert int(first["values"][keys["State"]]) == 0
+    assert (await call("search_workspace", query="Café"))["total"] == 1
+
+    book = Workbook()
+    book.active.append(["Code", "Stock", "Notes", "State"])
+    book.active.append(["001", 8, None, "Done"])
+    book.active.append(["002", 4, "new", "Open"])
+    path = folder / "orders.xlsx"
+    book.save(path)
+    workbook_with_formulas = folder / "formula.xlsx"
+    book.active.append(["003", "=1+4", None, "Open"])
+    book.save(workbook_with_formulas)
+    await call("inspect_import", path=str(workbook_with_formulas), failure="B4")
+    data["path"] = str(path)
+    plan = await call("import_records", **data)
+    assert (plan["updates"], plan["inserts"]) == (1, 1)
+    await call("import_records", **data, preview_token=plan["preview_token"])
+    row = await call("get_record", collection_id=cid, record_id=rid)
+    assert row["values"][keys["Notes"]] == first["values"][keys["Notes"]]
+    assert int(row["values"][keys["Stock"]]) == 8
+    assert int(row["values"][keys["State"]]) == 1
+    patch = {
+        "collection_id": cid,
+        "rows": [{"record_id": rid, "revision": row["revision"], "values": {"Stock": 10, "Notes": None}}],
+    }
+    plan = await call("batch_records", **patch)
+    await call("batch_records", **patch, preview_token=plan["preview_token"])
+    updated = await call("get_record", collection_id=cid, record_id=rid)
+    assert updated["values"][keys["Notes"]] is None and int(updated["values"][keys["Stock"]]) == 10
+    await call("batch_records", **patch, failure="changed")
+    for ext, content in [
+        ("tsv", "Code\tStock\n003\t5"),
+        ("json", '[{"Code":"004","Stock":6}]'),
+        ("jsonl", '{"Code":"005","Stock":7}\n'),
+    ]:
+        path = folder / ("orders." + ext)
+        path.write_text(content)
+        data["path"] = str(path)
+        plan = await call("import_records", **data)
+        await call("import_records", **data, preview_token=plan["preview_token"])
+    await call(
+        "modify_field",
+        collection_id=cid,
+        field_id=int(keys["State"]),
+        choices=["Done", "Open"],
+        failure="conflict",
+    )
+    await call(
+        "modify_field", collection_id=cid, field_id=int(keys["State"]), choices=["Open", "Done", "Paused"]
+    )
+    path.write_text('{"Code":"006","Stock":1}\n{"Code":"007","Stock":"invalid"}')
+    await call("import_records", **data, failure="Stock")
+    exported = folder / "output.csv"
+    assert (await call("export_csv", collection_id=cid, output_path=str(exported)))["rows_exported"] == 5
+    await call("export_csv", collection_id=cid, output_path=str(exported), failure="storage_error")
+
+    await call("rename_collection", collection_id=cid, name="Warehouse")
+    assert (await call("describe_collection", collection_id=cid))["name"] == "Warehouse"
+    assert (await call("search_records", collection_id=cid, query="002"))["records"]
+    form = await call("get_form", collection_id=cid)
+    layout = {"collection_id": cid, "placements": form["placements"]}
+    assert (await call("preview_form", **layout))["valid"]
+    await call("apply_form", **layout, revision=form["revision"])
+    added = await call("add_field", collection_id=cid, field={"name": "Spare", "type": "text"})
+    extra = added["added_field_id"]
+    changed = await call("modify_field", collection_id=cid, field_id=extra, name="Shelf")
+    assert any(field["name"] == "Shelf" for field in changed["fields"])
+    await call("delete_field", collection_id=cid, field_id=extra)
+    one = await call("insert_record", collection_id=cid, values={keys["SKU"]: "temp"})
+    two = await call(
+        "update_record",
+        collection_id=cid,
+        record_id=one["id"],
+        revision=one["revision"],
+        values={keys["Stock"]: 7},
+    )
+    await call(
+        "delete_record", collection_id=cid, record_id=one["id"], revision=one["revision"], failure="conflict"
+    )
+    await call("delete_record", collection_id=cid, record_id=one["id"], revision=two["revision"])
+    assert (await call("query_sql", sql="SELECT 1"))["rows"] == [[1]]
+    assert len((await call("list_records", collection_id=cid))["records"]) == 5
+
+    assert len((await call("list_templates"))["templates"]) == 9
+    lib = await call("create_from_template", template="Visual Library", name="Reference")
+    library = next(x for x in (await call("list_libraries"))["libraries"] if x["id"] == lib["id"])
+    target = {"collection_id": lib["id"], "target": library["target"]}
+    imported = await call("import_library_files", **target, paths=[str(csv)])
+    details = await call("get_record", collection_id=lib["id"], record_id=imported["record_ids"][0])
+    assert any(a and a[0]["name"] == csv.name for a in details["attachments"].values())
+    file_id = next(field["id"] for field in lib["fields"] if field["type"] == "files")
+    attached = await call(
+        "attach_files",
+        collection_id=lib["id"],
+        field_id=file_id,
+        record_id=details["id"],
+        paths=[str(exported)],
+        revision=details["revision"],
+    )
+    assert len(attached["attached_file_ids"]) == 1
+    bookmark = await call("save_link", **target, title="Example", url="https://example.org")
+    assert bookmark["record_id"] != details["id"]
+    assert len((await call("list_records", collection_id=lib["id"]))["records"]) == 2
+    views = await call("list_saved_views", collection_id=lib["id"])
+    assert "Untagged" in views["views"]
+    untagged = {"collection_id": lib["id"], "view": "Untagged"}
+    group = (await call("list_records", **untagged))["records"]
+    assert len(group) == 2
+    patch = {
+        "collection_id": lib["id"],
+        "record_ids": [item["id"] for item in group],
+        "values": {"Tags": "research", "Rating": 4},
+    }
+    plan = await call("bulk_update", **patch)
+    assert plan["updates"] == 2 and len((await call("list_records", **untagged))["records"]) == 2
+    await call("bulk_update", **patch, preview_token=plan["preview_token"])
+    assert not (await call("list_records", **untagged))["records"]
+    assert len((await call("list_records", collection_id=lib["id"], view="Top rated"))["records"]) == 2
+    await call("list_records", collection_id=lib["id"], view="missing", failure="not_found")
+    await call("delete_collection", collection_id=cid)
+    assert cid not in [item["id"] for item in (await call("list_collections"))["collections"]]
+    assert (await call("describe_collection", collection_id=lib["id"]))["name"] == "Reference"
+    inventory = await call("create_from_template", template="Home Inventory", name="Kitchen")
+    inv = inventory["id"]
+    by_name = {f["name"]: str(f["id"]) for f in inventory["fields"]}
+    await call("modify_field", collection_id=inv, field_id=int(by_name["Quantity"]), strict=True)
+    record = await call(
+        "insert_record", collection_id=inv, values={by_name["Item"]: "Cup", by_name["Unit Value"]: 3}
+    )
+    assert int(record["values"][by_name["Quantity"]]) == 1
+    assert float(record["values"][by_name["Total Value"]]) == 3
+    edit = {"collection_id": inv, "rows": [{"record_id": record["id"], "values": {"Quantity": 4}}]}
+    plan = await call("batch_records", **edit)
+    await call("batch_records", **edit, preview_token=plan["preview_token"])
+    changed = await call("get_record", collection_id=inv, record_id=record["id"])
+    assert float(changed["values"][by_name["Total Value"]]) == 12
+    await call("batch_records", collection_id=inv, rows=[{"values": {"Total Value": 1}}], failure="managed")
+    await call(
+        "batch_records",
+        collection_id=lib["id"],
+        rows=[{"values": {"Title": "Pot", "Rating": 6}}],
+        failure="between",
+    )
+    many = folder / "many.csv"
+    many.write_text("Code,Stock\n" + "".join(f"{n:05d},1\n" for n in range(1001)))
+    data.update(
+        path=str(many), collection_id=inv, mapping={"Code": "Item", "Stock": "Quantity"}, match_field="Item"
+    )
+    await call("import_records", **data, failure="1000")
+    bound = await call("import_records", **data, limit=1000)
+    assert bound["inserts"] == 1000 and bound["remaining"] == 1
+    many.write_text(many.read_text().replace("00001,1", "00001,2"))
+    await call("import_records", **data, limit=1000, preview_token=bound["preview_token"], failure="conflict")
+    assert len((await call("list_records", collection_id=inv))["records"]) == 1
+    fresh = await call("import_records", **data, limit=1000)
+    assert (await call("import_records", **data, limit=1000, preview_token=fresh["preview_token"]))[
+        "inserts"
+    ] == 1000
+    assert len((await call("list_records", collection_id=inv, offset=1000))["records"]) == 1
+    await call("import_records", **data, limit=1, offset=1000, update_only=True, failure="No matching")
+    large = folder / "large.json"
+    large.write_text(json.dumps([{"Item": "A" * 1024 * 1024}]))
+    await call("import_records", collection_id=inv, path=str(large), failure="1 MiB")
+    assert tools == invoked, tools - invoked
+    print(f"MCP integration passed for all {len(tools)} tools", flush=True)
+
+
+async def main():
+    if not Path.home().name.startswith("rowseed-mcp-") or not os.environ.get("ROWSEED_TEST_MCP"):
+        raise SystemExit("Use the isolated GuiSmoke MCP runner.")
+    server = StdioServerParameters(
+        command="uv",
+        args=[
+            "run",
+            "--script",
+            str(Path(__file__).resolve().with_name("rowseed_mcp.py")),
+            "--app",
+            os.environ["ROWSEED_TEST_MCP"],
+        ],
+        env=dict(os.environ),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        async with stdio_client(server) as (read, write), ClientSession(read, write) as client:
+            await exercise(client, Path(tmp))
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -228,3 +228,6 @@ macx {
 SOURCES += $$PWD/../../widgets/exploredialog.cpp
 HEADERS += $$PWD/../../widgets/exploredialog.h
 HEADERS += $$PWD/../../utils/csvreader.h
+
+SOURCES += $$PWD/../../components/collectiontemplates.cpp
+HEADERS += $$PWD/../../components/collectiontemplates.h

@@ -22,3 +22,7 @@ HEADERS += \
     $$PWD/../models/standardmodel.h
 
 RESOURCES += $$PWD/../resources/resources.qrc
+
+SOURCES += $$PWD/../components/collectiontemplates.cpp
+HEADERS += $$PWD/../components/collectiontemplates.h
+SOURCES += $$PWD/../components/organizer.cpp

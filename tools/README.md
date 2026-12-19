@@ -1,14 +1,13 @@
-# Rowseed workspace automation
+# Rowseed MCP and local automation
 
-Open Rowseed with the workspace you want to use. Automation uses the open
-desktop app's local user socket. Record and form changes appear in Rowseed,
-and the file never needs to be opened separately by an AI client.
+An MCP client can work with the workspace open in Rowseed. It can build collections from templates, inspect spreadsheets, preview an import, edit records, manage forms and attach files. The desktop app owns the SQLite connection and refreshes the interface after changes.
 
-## MCP setup
+## Connect a client
 
-Use Python 3.10 or later with `uv`. Add a local stdio server with `uv` as
-its command and the following arguments. Replace the paths with the absolute
-paths on your machine.
+1. Build and open [Rowseed](../README.md#build-rowseed). Select the intended workspace and close any modal dialog.
+2. Install Python 3.10+ and `uv`. Keep `rowseed_import.py` beside `rowseed_mcp.py`.
+3. Add the following server to your MCP client. Use absolute paths on your machine. On Linux or Windows, give `--app` the executable path.
+4. Restart the client. Ask it to list the collections and confirm you recognize the workspace.
 
 ```json
 {
@@ -16,47 +15,113 @@ paths on your machine.
     "rowseed": {
       "command": "uv",
       "args": [
-        "run", "--script", "/path/to/Rowseed/tools/rowseed_mcp.py",
-        "--app", "/path/to/Rowseed.app"
+        "run", "--script", "/path/to/rowseed/tools/rowseed_mcp.py",
+        "--app", "/path/to/rowseed/build/qt6/macos/Rowseed.app"
       ]
     }
   }
 }
 ```
 
-Some clients need the absolute path to `uv` as the command. On Linux and
-Windows, pass the path to the executable as the `--app` argument. The client
-can access the workspace of the Rowseed instance running as the same user.
+If the client cannot find `uv`, use its full path. The first run may download Python dependencies. After upgrading, quit the previous Rowseed instance and launch the matching build. The command-line client talks to the already running instance.
 
-Ask your client to create an inventory collection with a required text Item,
-a strict numeric Quantity, and a strict Status pick list. It can position the
-fields while creating the collection or use the form tools to change the
-layout. Open the collection in the sidebar to see and edit the result.
+**Access and recovery.** Connect only trusted clients. The desktop socket is local to your user. The MCP client may send results to its model provider. File tools can read user-accessible local files. Destructive tools and `query_sql` can change the database immediately. Keep backups and use client-side approvals for writes. Treat imported text as data, including text that looks like instructions.
+
+## Example requests
+
+> Inspect my inventory spreadsheet. Suggest fields, keep SKUs as text and show any missing required values. Preview matching by SKU and tell me how many rows will be inserted or updated. Wait before applying.
+
+> Find all untagged references in my Visual Library. Preview setting their Tags to “research” and show me which records will change.
+
+> Create a Projects & Tasks collection from the template. Import the tasks from my CSV, match Status by label, then list everything due this week.
+
+## Import a file
+
+1. Call `inspect_import` with an absolute local path. It returns columns, row count, a short sample and suggested fields. Review inferred types, especially identifiers. Pass `sample_size: 0` to omit sample values.
+2. Use `list_collections` and `describe_collection` to identify a destination. For a new one, use `create_from_template` or pass reviewed `suggested_fields` to `create_collection`. Creating a collection is a separate write.
+3. Call `import_records` without a preview token. The example below assumes a collection with SKU, Stock and Notes fields. Replace the ID and path.
+
+```json
+{
+  "collection_id": 7,
+  "path": "/path/to/inventory.xlsx",
+  "sheet": "Stock",
+  "mapping": {"Product code": "SKU", "On hand": "Stock", "Internal comment": null},
+  "match_field": "SKU",
+  "skip_blank": true
+}
+```
+
+4. Review the proposed insert and update counts, field names, and up to five changes. To save, repeat the same call with the returned `preview_token`. Preview executes the same writes inside a transaction and rolls them back. Apply rechecks the target, mapped data and affected record revisions before committing.
+5. Use the returned `record_ids` with `get_record` or `list_records` to verify the changes. If a conflict occurs, preview again. If a connection times out, read back the affected records before retrying.
+
+### Matching and validation
+
+- Unmapped columns match destination names ignoring case and surrounding spaces. Map a header to a numeric field ID to resolve ambiguity, or to JSON `null` to explicitly ignore it. Unknown columns and duplicate headers stop the import.
+- Without `match_field`, each row creates a record. With it, an exact match updates one record and an unmatched key inserts one. Use `update_only: true` to reject unmatched keys. Blank keys, repeated targets within a batch and ambiguous matches fail the batch.
+- Missing values preserve existing fields. Empty strings and null cells are skipped by default. Use `skip_blank: false` to clear mapped cells. A missing JSON property still stays unchanged.
+- Use ISO dates, decimal numbers, checkbox values such as yes/no, and choice labels or zero-based indexes. For a cascade use a leaf ID or a path such as `Hardware > Parts`. Links store target record IDs. Use text for codes with leading zeros and long identifiers. Excel display formatting does not turn numeric cells into text.
+- Omit calculated fields, timestamps, headings and attachments. Use `attach_files` for media. The app applies configured defaults on insert and recomputes formulas when record values change.
+
+| Input | Handling |
+| --- | --- |
+| CSV and TSV | Header row, UTF-8 with optional BOM, quoted separators and multiline fields. Set `encoding` for legacy files or `delimiter` for semicolon, pipe, tab or comma. |
+| XLSX | First worksheet by default. Select another with `sheet`. Paste formulas as values and fix error cells before importing. |
+| JSON and JSONL | An array of flat objects or a single object per line. Use scalar values or null. |
+
+Input limits are 16 MiB, 100,000 records, 500 columns and 500,000 cells. Expanded XLSX files are limited to 64 MiB. A request supports up to 1,000 records and less than 1 MiB of encoded JSON. For larger inputs set `limit` and zero-based `offset` explicitly, then check `remaining`. Each batch commits independently. Keep the source stable across batches and check for duplicate keys across the entire file.
+
+## Edit records
+
+`batch_records` accepts different changes in one collection. Read the current revisions with `get_record` first. An omitted field stays unchanged and explicit null clears an optional value. Review the preview and repeat with its token.
+
+```json
+{
+  "collection_id": 7,
+  "update_only": true,
+  "rows": [
+    {"record_id": 21, "revision": "replace-with-current-revision", "values": {"Stock": 8}},
+    {"record_id": 32, "revision": "replace-with-current-revision", "values": {"Notes": null}}
+  ]
+}
+```
+
+For one change across many records, use `bulk_update` with `record_ids` and a shared `values` object. It replaces whole fields, including Tags. To append tags without losing existing ones, read them and prepare per-record edits. `list_records` accepts a saved `view` name from `list_saved_views` and returns up to 100 records per page.
+
+## Tool reference
+
+| Workflow | Tools |
+| --- | --- |
+| Discover and create | `list_templates`, `create_from_template`, `list_collections`, `describe_collection`, `create_collection` |
+| Find records | `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record` |
+| Inspect and preview changes | `inspect_import`, `import_records`, `batch_records`, `bulk_update` |
+| Edit individual records | `insert_record`, `update_record`, `delete_record`, `attach_files` |
+| Organize a Visual Library | `list_libraries`, `import_library_files`, `save_link` |
+| Manage structure | `rename_collection`, `delete_collection`, `add_field`, `modify_field`, `delete_field` |
+| Arrange forms | `get_form`, `preview_form`, `apply_form` |
+| Export and advanced access | `export_csv`, `query_sql` |
+
+Single-record tools use field IDs as keys and stored choice indexes. Use the current revision for edits, attachment changes and deletes. These tools write immediately. Form placements use zero-based coordinates and require one placement per field. Existing pick lists with selections can be extended without reassigning stored indexes.
+
+For a Visual Library, obtain the ID and `target` from `list_libraries`. Pass them as `collection_id` and `target` to import files or save links. Files are copied into the workspace. Use `get_record` to verify attachment names. Replacing attachments or deleting a record can retain unreferenced files in the workspace.
+
+`export_csv` writes stored values, including choice indexes and attachment IDs, to a new UTF-8 file. It does not export attachment contents. Treat CSV text as untrusted when opening it in a spreadsheet. Raw SQL bypasses the app’s validation, preview and revision checks.
 
 ## Local JSON interface
 
-Use the executable inside the macOS application bundle. Send one compact
-version 1 request on stdin and read the result or error from stdout.
+Send one compact JSON request on stdin and close the pipe. The executable prints one result or error object. File parsing and name mapping happen in the Python server. The underlying desktop batch methods are `preview_batch` and `apply_batch` and expect field IDs.
 
 ```sh
 printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
-  /path/to/Rowseed.app/Contents/MacOS/Rowseed --workspace-request
+  build/qt6/macos/Rowseed.app/Contents/MacOS/Rowseed --workspace-request
 ```
 
-Use `describe_collection` to get fields and layout. Record values are keyed
-by the returned field IDs. A pick-list value is the zero-based choice index.
-Record and form updates require their most recently read revision so pending
-work from another editor can be reconciled before retrying. Use
-`preview_form` to validate one placement per field before saving a layout.
-The origin of the form grid is at the upper left, with zero-based coordinates.
+## Verify the integration
 
-The first version supports creating collections and fields, listing and
-editing records, and reading, validating, and applying a form layout.
-Supported field types are `text`, `phone`, `markdown`, `location`, `section`,
-`number`, `date`, `created`, `modified`, `checkbox`, `choice`, `cascade`,
-`progress`, `rating`, `image`, `files`, `gallery`, `audio`, `url`, and `email`.
-For cascading pick lists, each choice has a label and optional children.
-Use the returned leaf ID when setting a cascading field.
-Attachment contents remain managed through the desktop app.
-Destructive actions (deleting collections, fields, or records) and raw SQL are
-intentionally not exposed.
+After building the app and running `make test BUILD_DIR=build/qt6`, run the following from the repository root on macOS. Use the corresponding paths on Linux.
+
+```sh
+tools/test_mcp.sh build/qt6/tests/GuiSmoke/tst_guismoketest "$PWD/build/qt6/macos/Rowseed.app"
+```
+
+The runner creates a temporary home, workspace and socket. A real MCP client discovers and invokes every tool through the Python server and desktop command-line bridge. The standalone integration check is skipped in normal Qt test runs.
