@@ -72,6 +72,7 @@ protected slots:
 
 private slots:
     void browseButtonClicked();
+    void drawSignatureClicked();
     void setLastFileHashResult(const QString &hashName);
     void saveAsActionTriggered();
     void deleteActionTriggered();
@@ -96,6 +97,8 @@ private:
     QFrame *m_noImageFrame;
     QVBoxLayout *m_frameLayout;
     QPushButton *m_browseButton;
+    QPushButton *m_drawButton;
+    bool m_signatureMode = false;
     QLabel *m_imageLabel;
     int m_currentFileId;
     QString m_lastFileHashResult;

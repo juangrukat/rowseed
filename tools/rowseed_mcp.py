@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["mcp>=1.20,<2", "openpyxl>=3.1,<4", "defusedxml>=0.7,<1"]
+# dependencies = ["mcp>=1.20,<2", "openpyxl>=3.1,<4", "defusedxml>=0.7,<1", "pillow>=10,<12"]
 # ///
 """Expose full control over the active Rowseed desktop workspace to a local MCP client."""
 
@@ -8,8 +8,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
+import math
+import mimetypes
+import re
 import subprocess
+import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Literal
 
@@ -59,7 +66,22 @@ class FieldDefinition(BaseModel):
         "section",
         "calculation",
         "link",
+        "duration",
+        "date_range",
+        "tags",
+        "color",
+        "barcode",
+        "code",
+        "secret",
+        "uuid",
+        "lookup",
+        "rollup",
+        "button",
+        "subtable",
         "number",
+        "currency",
+        "percent",
+        "autonumber",
         "date",
         "created",
         "modified",
@@ -69,6 +91,7 @@ class FieldDefinition(BaseModel):
         "progress",
         "rating",
         "image",
+        "signature",
         "files",
         "gallery",
         "audio",
@@ -82,6 +105,19 @@ class FieldDefinition(BaseModel):
     multi_select: bool = False
     link_collection_id: int | None = None
     link_display_column: int = 1
+    currency_symbol: str | None = None
+    precision: int | None = None
+    prefix: str | None = None
+    lookup_link_field_id: int | None = None
+    lookup_target_column: int | None = None
+    rollup_collection_id: int | None = None
+    rollup_link_column: int | None = None
+    rollup_target_column: int | None = None
+    rollup_op: Literal["count", "sum", "avg", "min", "max", "join"] | None = None
+    button_label: str | None = None
+    button_action: Literal["open_url", "copy_ref", "stamp_date", "increment"] | None = None
+    button_target_column: int | None = None
+    subtable_columns: list[str] | None = None
     choices: list[str] | list[NestedChoice] | None = None
     placement: Placement | None = None
 
@@ -227,6 +263,386 @@ def save_link(
 ) -> dict[str, Any]:
     """Save an HTTP(S) bookmark to a Visual Library using its list_libraries target token."""
     return request("save_link", id=collection_id, target=target, title=title, url=url, tags=tags, notes=notes)
+
+
+MAX_DOWNLOAD_BYTES = 25 * 1024 * 1024
+
+
+def _extract_image_meta(path: Path) -> tuple[str | None, list[str]]:
+    try:
+        from PIL import Image as PilImage
+
+        with PilImage.open(path) as img:
+            w, h = img.size
+            dims = f"{w}x{h}"
+            rgb = img.convert("RGB")
+            rgb.thumbnail((96, 96))
+            pal = rgb.quantize(colors=5, method=PilImage.Quantize.MEDIANCUT)
+            palette = pal.getpalette() or []
+            counts = pal.getcolors() or []
+            counts.sort(reverse=True)
+            colors: list[str] = []
+            for _, idx in counts[:5]:
+                base = idx * 3
+                if base + 2 < len(palette):
+                    hex_c = f"#{palette[base]:02X}{palette[base + 1]:02X}{palette[base + 2]:02X}"
+                    if hex_c not in colors:
+                        colors.append(hex_c)
+            return dims, colors
+    except Exception:
+        return None, []
+
+
+def _download_url_to_temp(url: str, tmpdir: Path) -> tuple[Path, str, int]:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ToolError("Provide a valid http:// or https:// URL.")
+    req = urllib.request.Request(url.strip(), headers={"User-Agent": "Rowseed/2.7"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                buf = resp.read(65536)
+                if not buf:
+                    break
+                total += len(buf)
+                if total > MAX_DOWNLOAD_BYTES:
+                    raise ToolError("Remote file exceeds the 25 MiB download limit.")
+                chunks.append(buf)
+    except ToolError:
+        raise
+    except Exception as exc:
+        raise ToolError(f"Could not download URL: {exc}") from exc
+
+    data = b"".join(chunks)
+    if not data:
+        raise ToolError("Downloaded file was empty.")
+    sha = hashlib.sha256(data).hexdigest()
+    raw_name = Path(urllib.parse.unquote(parsed.path)).name
+    raw_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name).strip("._")
+    ext = Path(raw_name).suffix if raw_name else ""
+    if not ext and ctype:
+        ext = mimetypes.guess_extension(ctype) or ""
+        if ext == ".jpe":
+            ext = ".jpg"
+    filename = raw_name if (raw_name and Path(raw_name).suffix) else f"{raw_name or 'asset'}{ext or '.bin'}"
+    dest = tmpdir / filename
+    dest.write_bytes(data)
+    return dest, sha, len(data)
+
+
+def _find_field(fields: list[dict[str, Any]], names: tuple[str, ...], types: tuple[str, ...] = ()) -> dict[str, Any] | None:
+    lowered = {n.casefold() for n in names}
+    for f in fields:
+        if f["name"].strip().casefold() in lowered:
+            return f
+    for t in types:
+        for f in fields:
+            if f["type"] == t:
+                return f
+    return None
+
+
+@app.tool()
+def save_asset_from_url(
+    collection_id: int,
+    url: str,
+    title: str = "",
+    source_url: str = "",
+    tags: str = "",
+    notes: str = "",
+    field_id: int | None = None,
+) -> dict[str, Any]:
+    """Download a remote image or file by URL, extract dimensions and dominant colors, and save it to a collection."""
+    schema = request("describe_collection", collection_id=collection_id)
+    fields = schema["fields"]
+    with tempfile.TemporaryDirectory() as tmp:
+        local_file, sha256, size_bytes = _download_url_to_temp(url, Path(tmp))
+        dimensions, colors = _extract_image_meta(local_file)
+
+        attach_field = None
+        if field_id is not None:
+            attach_field = next((f for f in fields if f["id"] == field_id), None)
+            if not attach_field:
+                raise ToolError(f"Attachment field {field_id} was not found.")
+        else:
+            preferred = ("gallery", "image", "files") if dimensions else ("files", "gallery", "image")
+            attach_field = _find_field(fields, ("Preview", "Files", "Image", "Photo"), preferred)
+        if not attach_field:
+            raise ToolError("Collection has no image, gallery, or files field to attach the downloaded asset.")
+
+        values: dict[str, Any] = {}
+        title_field = _find_field(fields, ("Title", "Name"), ("text",))
+        if title_field:
+            values[str(title_field["id"])] = title.strip() or local_file.stem
+        url_field = _find_field(fields, ("Source", "Source URL", "URL"), ("url",))
+        if url_field:
+            values[str(url_field["id"])] = (source_url or url).strip()
+        if tags.strip():
+            tags_field = _find_field(fields, ("Tags",), ("tags",))
+            if tags_field:
+                values[str(tags_field["id"])] = tags.strip()
+        if colors:
+            color_field = _find_field(fields, ("Colors", "Color", "Palette"), ("color",))
+            if color_field:
+                values[str(color_field["id"])] = ", ".join(colors)
+        note_lines = [notes.strip()] if notes.strip() else []
+        if dimensions:
+            note_lines.append(f"Dimensions: {dimensions} · Size: {size_bytes} bytes")
+        if note_lines:
+            notes_field = _find_field(fields, ("Notes", "Synopsis & Notes", "Description"), ("markdown",))
+            if notes_field:
+                values[str(notes_field["id"])] = "\n\n".join(note_lines)
+
+        created = request("insert_record", collection_id=collection_id, values=values)
+        attached = request(
+            "attach_files",
+            collection_id=collection_id,
+            record_id=created["id"],
+            field_id=attach_field["id"],
+            paths=[str(local_file)],
+            revision=created["revision"],
+        )
+        return {
+            "collection_id": collection_id,
+            "record_id": created["id"],
+            "filename": local_file.name,
+            "size_bytes": size_bytes,
+            "sha256": sha256,
+            "dimensions": dimensions,
+            "dominant_colors": colors,
+            "attached_file_ids": attached.get("attached_file_ids", []),
+        }
+
+
+@app.tool()
+def save_web_clip(
+    collection_id: int,
+    title: str,
+    url: str,
+    excerpt: str = "",
+    tags: str = "",
+    image_url: str = "",
+) -> dict[str, Any]:
+    """Save a web page clip (title, URL, markdown excerpt, tags, and optional image attachment) to any collection."""
+    if image_url.strip():
+        return save_asset_from_url(
+            collection_id=collection_id,
+            url=image_url,
+            title=title,
+            source_url=url,
+            tags=tags,
+            notes=excerpt,
+        )
+    schema = request("describe_collection", collection_id=collection_id)
+    fields = schema["fields"]
+    values: dict[str, Any] = {}
+    title_field = _find_field(fields, ("Title", "Name"), ("text",))
+    if title_field:
+        values[str(title_field["id"])] = title.strip()
+    url_field = _find_field(fields, ("Source", "Source URL", "URL"), ("url",))
+    if url_field:
+        values[str(url_field["id"])] = url.strip()
+    if tags.strip():
+        tags_field = _find_field(fields, ("Tags",), ("tags",))
+        if tags_field:
+            values[str(tags_field["id"])] = tags.strip()
+    if excerpt.strip():
+        notes_field = _find_field(fields, ("Notes", "Synopsis & Notes", "Description"), ("markdown",))
+        if notes_field:
+            values[str(notes_field["id"])] = excerpt.strip()
+    created = request("insert_record", collection_id=collection_id, values=values)
+    return {"collection_id": collection_id, "record_id": created["id"], "saved": True}
+
+
+@app.tool()
+def update_tags(
+    collection_id: int,
+    record_ids: list[int],
+    add: list[str] | None = None,
+    remove: list[str] | None = None,
+    field: str | int = "Tags",
+) -> dict[str, Any]:
+    """Add or remove comma-separated tags on one or more records without overwriting unrelated existing tags."""
+    if not record_ids:
+        raise ToolError("Supply one or more record_ids.")
+    add_list = [t.strip() for t in (add or []) if t.strip()]
+    remove_set = {t.strip().casefold() for t in (remove or []) if t.strip()}
+    if not add_list and not remove_set:
+        raise ToolError("Supply at least one tag to add or remove.")
+    schema = request("describe_collection", collection_id=collection_id)
+    target = next(
+        (
+            f
+            for f in schema["fields"]
+            if (isinstance(field, int) and f["id"] == field)
+            or (isinstance(field, str) and f["name"].strip().casefold() == field.strip().casefold())
+        ),
+        None,
+    )
+    if not target:
+        raise ToolError(f"Tag field {field!r} was not found.")
+    fid = str(target["id"])
+    updated: list[dict[str, Any]] = []
+    for rid in record_ids:
+        rec = request("get_record", collection_id=collection_id, record_id=rid)
+        raw = str(rec.get("values", {}).get(fid) or "")
+        existing = [part.strip() for part in raw.split(",") if part.strip()]
+        seen: set[str] = set()
+        merged: list[str] = []
+        for tag in existing:
+            key = tag.casefold()
+            if key in remove_set or key in seen:
+                continue
+            seen.add(key)
+            merged.append(tag)
+        for tag in add_list:
+            key = tag.casefold()
+            if key in remove_set or key in seen:
+                continue
+            seen.add(key)
+            merged.append(tag)
+        joined = ", ".join(merged)
+        request(
+            "update_record",
+            collection_id=collection_id,
+            record_id=rid,
+            revision=rec["revision"],
+            values={fid: joined},
+        )
+        updated.append({"record_id": rid, "tags": joined})
+    return {"collection_id": collection_id, "updated": len(updated), "records": updated}
+
+
+def _parse_hex_rgb(value: str) -> tuple[int, int, int] | None:
+    s = value.strip().lstrip("#")
+    if len(s) == 3 and all(c in "0123456789abcdefABCDEF" for c in s):
+        s = "".join(c * 2 for c in s)
+    if len(s) != 6 or not all(c in "0123456789abcdefABCDEF" for c in s):
+        return None
+    return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+
+
+@app.tool()
+def search_by_color(
+    collection_id: int,
+    hex_color: str,
+    tolerance: float = 65.0,
+    field: str | int | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Find records in a collection whose color/palette field matches a target hex color within RGB tolerance."""
+    target_rgb = _parse_hex_rgb(hex_color)
+    if not target_rgb:
+        raise ToolError("Provide a hex color such as #3B82F6.")
+    schema = request("describe_collection", collection_id=collection_id)
+    fields = schema["fields"]
+    if field is not None:
+        color_field = next(
+            (
+                f
+                for f in fields
+                if (isinstance(field, int) and f["id"] == field)
+                or (isinstance(field, str) and f["name"].strip().casefold() == field.strip().casefold())
+            ),
+            None,
+        )
+    else:
+        color_field = _find_field(fields, ("Colors", "Color", "Palette"), ("color",))
+    if not color_field:
+        raise ToolError("No color field found in this collection.")
+    title_field = _find_field(fields, ("Title", "Name"), ("text",))
+    cfid = str(color_field["id"])
+    tfid = str(title_field["id"]) if title_field else None
+
+    matches: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = request("list_records", collection_id=collection_id, offset=offset, limit=100)
+        recs = page.get("records", [])
+        if not recs:
+            break
+        for rec in recs:
+            raw = str(rec.get("values", {}).get(cfid) or "")
+            best_dist = None
+            best_hex = None
+            for part in raw.split(","):
+                rgb = _parse_hex_rgb(part)
+                if not rgb:
+                    continue
+                dist = math.sqrt(
+                    (rgb[0] - target_rgb[0]) ** 2
+                    + (rgb[1] - target_rgb[1]) ** 2
+                    + (rgb[2] - target_rgb[2]) ** 2
+                )
+                if dist <= tolerance and (best_dist is None or dist < best_dist):
+                    best_dist = dist
+                    best_hex = f"#{rgb[0]:02X}{rgb[1]:02X}{rgb[2]:02X}"
+            if best_dist is not None:
+                matches.append(
+                    {
+                        "record_id": rec["id"],
+                        "title": rec.get("values", {}).get(tfid) if tfid else f"#{rec['id']}",
+                        "matched_color": best_hex,
+                        "distance": round(best_dist, 2),
+                        "colors": raw,
+                    }
+                )
+        if len(recs) < 100:
+            break
+        offset += 100
+    matches.sort(key=lambda item: item["distance"])
+    return {"collection_id": collection_id, "query": hex_color, "matches": matches[: max(1, limit)]}
+
+
+@app.tool()
+def find_duplicates(collection_id: int | None = None) -> dict[str, Any]:
+    """Find exact duplicate attached files (by SHA-256) in one collection or across the open workspace."""
+    if collection_id is not None:
+        cids = [collection_id]
+    else:
+        cids = [c["id"] for c in request("list_collections").get("collections", [])]
+    by_hash: dict[str, list[dict[str, Any]]] = {}
+    sizes: dict[str, int] = {}
+    for cid in cids:
+        offset = 0
+        while True:
+            page = request("list_records", collection_id=cid, offset=offset, limit=100)
+            recs = page.get("records", [])
+            if not recs:
+                break
+            for rec in recs:
+                detail = request("get_record", collection_id=cid, record_id=rec["id"])
+                for items in detail.get("attachments", {}).values():
+                    for item in items:
+                        raw_path = item.get("path")
+                        if not raw_path:
+                            continue
+                        p = Path(raw_path)
+                        if not p.is_file():
+                            continue
+                        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+                        sizes[digest] = p.stat().st_size
+                        by_hash.setdefault(digest, []).append(
+                            {
+                                "collection_id": cid,
+                                "record_id": rec["id"],
+                                "attachment_id": item.get("id"),
+                                "name": item.get("name"),
+                                "path": raw_path,
+                            }
+                        )
+            if len(recs) < 100:
+                break
+            offset += 100
+    groups = [
+        {"sha256": h, "size_bytes": sizes[h], "occurrences": occ}
+        for h, occ in by_hash.items()
+        if len(occ) > 1
+    ]
+    return {"duplicate_groups": groups, "count": len(groups)}
 
 
 @app.tool()

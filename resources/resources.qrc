@@ -2,6 +2,11 @@
     <qresource prefix="/">
         <file alias="mcp/rowseed_mcp.py">../tools/rowseed_mcp.py</file>
         <file alias="mcp/rowseed_import.py">../tools/rowseed_import.py</file>
+        <file alias="capture/host.py">../tools/capture/host.py</file>
+        <file alias="capture/extension/manifest.json">../tools/capture/extension/manifest.json</file>
+        <file alias="capture/extension/popup.html">../tools/capture/extension/popup.html</file>
+        <file alias="capture/extension/popup.js">../tools/capture/extension/popup.js</file>
+        <file alias="capture/extension/background.js">../tools/capture/extension/background.js</file>
         <file>material.qss</file>
         <file>material-icons/check.svg</file>
         <file>material-icons/radio.svg</file>

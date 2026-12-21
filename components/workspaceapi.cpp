@@ -33,6 +33,7 @@
 #include <QStringList>
 #include <QTextStream>
 #include <QUuid>
+#include <cmath>
 
 namespace {
 
@@ -63,12 +64,18 @@ private:
 const QMap<QString, Field> types = {
     {"text", Field::TextType}, {"phone", Field::TextType}, {"markdown", Field::TextType},
     {"location", Field::TextType}, {"section", Field::TextType}, {"calculation", Field::TextType},
-    {"link", Field::TextType},
-    {"number", Field::NumericType}, {"date", Field::DateType},
-    {"created", Field::CreationDateType}, {"modified", Field::ModDateType},
+    {"link", Field::TextType}, {"duration", Field::TextType}, {"date_range", Field::TextType},
+    {"tags", Field::TextType}, {"color", Field::TextType}, {"barcode", Field::TextType},
+    {"code", Field::TextType}, {"secret", Field::TextType}, {"uuid", Field::TextType},
+    {"lookup", Field::TextType}, {"rollup", Field::TextType}, {"button", Field::TextType},
+    {"subtable", Field::TextType},
+    {"number", Field::NumericType}, {"currency", Field::NumericType}, {"percent", Field::NumericType},
+    {"autonumber", Field::NumericType},
+    {"date", Field::DateType}, {"created", Field::CreationDateType}, {"modified", Field::ModDateType},
     {"checkbox", Field::CheckboxType}, {"choice", Field::ComboboxType}, {"progress", Field::ProgressType},
     {"rating", Field::ProgressType}, {"cascade", Field::ComboboxType},
-    {"image", Field::ImageType}, {"files", Field::FilesType}, {"gallery", Field::FilesType},
+    {"image", Field::ImageType}, {"signature", Field::ImageType},
+    {"files", Field::FilesType}, {"gallery", Field::FilesType},
     {"audio", Field::FilesType}, {"video", Field::FilesType}, {"url", Field::URLTextType},
     {"email", Field::EmailTextType}
 };
@@ -178,7 +185,20 @@ QJsonObject describe(const Collection &collection)
                                  : properties.getValue("markdown") == "1" ? "markdown"
                                  : properties.getValue("location") == "1" ? "location"
                                  : properties.getValue("section") == "1" ? "section"
-                                 : properties.getValue("calc") == "1" ? "calculation" : "text");
+                                 : properties.getValue("calc") == "1" ? "calculation"
+                                 : properties.getValue("duration") == "1" ? "duration"
+                                 : properties.getValue("dateRange") == "1" ? "date_range"
+                                 : properties.getValue("tags") == "1" ? "tags"
+                                 : properties.getValue("color") == "1" ? "color"
+                                 : properties.getValue("barcode") == "1" ? "barcode"
+                                 : properties.getValue("code") == "1" ? "code"
+                                 : properties.getValue("secret") == "1" ? "secret"
+                                 : properties.getValue("uuid") == "1" ? "uuid"
+                                 : properties.getValue("lookup") == "1" ? "lookup"
+                                 : properties.getValue("rollup") == "1" ? "rollup"
+                                 : properties.getValue("button") == "1" ? "button"
+                                 : properties.getValue("subtable") == "1" ? "subtable"
+                                 : rules.getValue("autoInc") == "1" ? "autonumber" : "text");
             if (properties.getValue("link") == "1") {
                 field.insert("type", "link");
                 field.insert("link_collection_id", properties.getValue("linkCollection").toInt());
@@ -189,6 +209,50 @@ QJsonObject describe(const Collection &collection)
                 f.replace("\\colon", ":").replace("\\semicolon", ";");
                 field.insert("formula", f);
             }
+            if (properties.getValue("lookup") == "1") {
+                field.insert("lookup_link_field_id", properties.getValue("lookupLinkField").toInt());
+                field.insert("lookup_target_column", properties.getValue("lookupTargetCol").toInt());
+            }
+            if (properties.getValue("rollup") == "1") {
+                field.insert("rollup_collection_id", properties.getValue("rollupCollection").toInt());
+                field.insert("rollup_link_column", properties.getValue("rollupLinkCol").toInt());
+                field.insert("rollup_target_column", properties.getValue("rollupTargetCol").toInt());
+                field.insert("rollup_op", properties.getValue("rollupOp"));
+            }
+            if (properties.getValue("button") == "1") {
+                field.insert("button_label", properties.getValue("buttonLabel"));
+                field.insert("button_action", properties.getValue("buttonAction"));
+                if (!properties.getValue("buttonTargetCol").isEmpty())
+                    field.insert("button_target_column", properties.getValue("buttonTargetCol").toInt());
+            }
+            if (properties.getValue("subtable") == "1") {
+                QJsonArray cols;
+                for (QString colName : properties.getValue("subtableCols").split(',', Qt::SkipEmptyParts)) {
+                    colName.replace("\\comma", ",").replace("\\colon", ":").replace("\\semicolon", ";");
+                    cols.append(colName);
+                }
+                field.insert("subtable_columns", cols);
+            }
+        } else if (type == Field::NumericType) {
+            MetadataPropertiesParser properties(display);
+            const QString mode = properties.getValue("displayMode");
+            if (mode == "currency") {
+                field.insert("type", "currency");
+                field.insert("currency_symbol", properties.getValue("currencySymbol").isEmpty()
+                                                    ? QString("$") : properties.getValue("currencySymbol"));
+                field.insert("precision", properties.getValue("precision").isEmpty()
+                                              ? 2 : properties.getValue("precision").toInt());
+            } else if (mode == "percentage") {
+                field.insert("type", "percent");
+                field.insert("precision", properties.getValue("precision").isEmpty()
+                                              ? 1 : properties.getValue("precision").toInt());
+            } else if (rules.getValue("autoInc") == "1") {
+                field.insert("type", "autonumber");
+            }
+        } else if (type == Field::ImageType) {
+            MetadataPropertiesParser properties(display);
+            if (properties.getValue("signature") == "1")
+                field.insert("type", "signature");
         } else if (type == Field::ProgressType) {
             MetadataPropertiesParser properties(display);
             field.insert("type", properties.getValue("rating") == "1" ? "rating" : "progress");
@@ -262,6 +326,7 @@ QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &res
     if (name.isEmpty() || name.size() > 200 || !types.contains(type))
         return "Every field needs a valid name and type.";
 
+    Field resolvedType = types.value(type);
     QString display = type == "gallery" ? QString("gallery:1;")
                      : type == "audio" ? QString("audio:1;")
                      : type == "video" ? QString("video:1;")
@@ -270,8 +335,78 @@ QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &res
                      : type == "location" ? QString("location:1;")
                      : type == "section" ? QString("section:1;")
                      : type == "calculation" ? QString("calc:1;")
+                     : type == "duration" ? QString("duration:1;")
+                     : type == "date_range" ? QString("dateRange:1;")
+                     : type == "tags" ? QString("tags:1;")
+                     : type == "color" ? QString("color:1;")
+                     : type == "barcode" ? QString("barcode:1;")
+                     : type == "code" ? QString("code:1;")
+                     : type == "secret" ? QString("secret:1;")
+                     : type == "uuid" ? QString("uuid:1;")
+                     : type == "signature" ? QString("signature:1;")
                      : type == "rating" ? QString("rating:1;max:5;")
                      : type == "progress" ? QString("max:100;") : QString();
+    QString edit;
+    if (type == "currency") {
+        QString sym = field.value("currency_symbol").toString("$").trimmed();
+        if (sym.isEmpty()) sym = "$";
+        sym.replace(":", "").replace(";", "");
+        const int prec = qBound(0, field.value("precision").toInt(2), 6);
+        display = QString("displayMode:currency;precision:%1;currencySymbol:%2;").arg(prec).arg(sym);
+    } else if (type == "percent") {
+        const int prec = qBound(0, field.value("precision").toInt(1), 6);
+        display = QString("displayMode:percentage;precision:%1;").arg(prec);
+    } else if (type == "autonumber") {
+        QString prefix = field.value("prefix").toString();
+        edit += "autoInc:1;";
+        if (!prefix.isEmpty()) {
+            resolvedType = Field::TextType;
+            prefix.replace(":", "\\colon").replace(";", "\\semicolon");
+            edit += "defaultValue:" + prefix + ";";
+        }
+    } else if (type == "uuid") {
+        edit += "autoUuid:1;";
+    } else if (type == "lookup") {
+        const int linkFieldId = field.value("lookup_link_field_id").toInt();
+        const int targetCol = qMax(1, field.value("lookup_target_column").toInt(1));
+        if (linkFieldId <= 0)
+            return "A lookup needs lookup_link_field_id pointing to a link field in this collection.";
+        display = QString("lookup:1;lookupLinkField:%1;lookupTargetCol:%2;").arg(linkFieldId).arg(targetCol);
+    } else if (type == "rollup") {
+        const auto target = readCollection(DatabaseManager::getInstance().getDatabase(),
+                                           field.value("rollup_collection_id").toInt());
+        const int linkCol = field.value("rollup_link_column").toInt();
+        const int targetCol = field.value("rollup_target_column").toInt(1);
+        const QString op = field.value("rollup_op").toString("count").toLower();
+        static const QStringList ops{"count", "sum", "avg", "min", "max", "join"};
+        if (!target.id || !target.columns.values().contains(linkCol) || !ops.contains(op))
+            return "A rollup needs an existing rollup_collection_id, valid rollup_link_column, and rollup_op (count/sum/avg/min/max/join).";
+        if (op != "count" && !target.columns.values().contains(targetCol))
+            return "A non-count rollup needs a valid rollup_target_column.";
+        display = QString("rollup:1;rollupCollection:%1;rollupLinkCol:%2;rollupTargetCol:%3;rollupOp:%4;")
+                      .arg(target.id).arg(linkCol).arg(targetCol).arg(op);
+    } else if (type == "button") {
+        static const QStringList actions{"open_url", "copy_ref", "stamp_date", "increment"};
+        const QString action = field.value("button_action").toString("copy_ref").toLower();
+        if (!actions.contains(action))
+            return "Button action must be open_url, copy_ref, stamp_date, or increment.";
+        QString label = field.value("button_label").toString(name).trimmed();
+        label.replace(":", "").replace(";", "");
+        const int targetCol = field.value("button_target_column").toInt(0);
+        display = QString("button:1;buttonLabel:%1;buttonAction:%2;").arg(label, action);
+        if (targetCol > 0)
+            display += QString("buttonTargetCol:%1;").arg(targetCol);
+    } else if (type == "subtable") {
+        QStringList cols;
+        for (const auto &c : field.value("subtable_columns").toArray()) {
+            QString label = c.toString().trimmed();
+            if (!label.isEmpty())
+                cols.append(label.replace(",", "\\comma").replace(":", "\\colon").replace(";", "\\semicolon"));
+        }
+        if (cols.isEmpty())
+            cols << "Item" << "Value";
+        display = "subtable:1;subtableCols:" + cols.join(',') + ";";
+    }
     if (type == "link") {
         const auto linked = readCollection(DatabaseManager::getInstance().getDatabase(), field.value("link_collection_id").toInt());
         const int displayCol = field.value("link_display_column").toInt(1);
@@ -306,7 +441,6 @@ QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &res
         if (!f.isEmpty())
             display += "formula:" + f + ";";
     }
-    QString edit;
     if (field.value("strict").toBool())
         edit += "strict:1;";
     if (field.value("required").toBool())
@@ -315,7 +449,7 @@ QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &res
     QRect layout;
     if (field.contains("placement") && !readPosition(field.value("placement").toObject(), layout))
         return "The field placement must fit the form grid.";
-    result = {name, types.value(type), display, edit, {}, layout};
+    result = {name, resolvedType, display, edit, {}, layout};
     return {};
 }
 
@@ -613,6 +747,7 @@ struct WriteField {
     Field type;
     QString name, edit, display, formula, defaultValue;
     bool autoIncrement;
+    bool autoUuid;
 };
 using WriteFields = QMap<int, WriteField>;
 
@@ -631,7 +766,8 @@ WriteFields writeFields(const Collection &collection)
         for (auto *text : {&def, &formula})
             text->replace("\\colon", ":").replace("\\semicolon", ";");
         fields.insert(it.key(), {meta.getFieldType(col, collection.id), meta.getFieldName(col, collection.id),
-                                 edit, display, formula, def, rules.getValue("autoInc") == "1"});
+                                 edit, display, formula, def, rules.getValue("autoInc") == "1",
+                                 rules.getValue("autoUuid") == "1" || properties.getValue("uuid") == "1"});
     }
     return fields;
 }
@@ -639,19 +775,102 @@ WriteFields writeFields(const Collection &collection)
 bool recalculate(QSqlDatabase db, const Collection &collection, const WriteFields &fields, QSqlQuery &row)
 {
     QHash<QString, QVariant> values;
-    QMap<int, WriteField> calculations;
+    QMap<int, WriteField> lookups, rollups, calculations;
     for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
         const auto column = collection.columns.value(it.key());
         values.insert(it->name.trimmed().toLower(), row.value(column));
-        if (!it->formula.isEmpty())
+        MetadataPropertiesParser props(it->display);
+        if (props.getValue("lookup") == "1")
+            lookups.insert(column, it.value());
+        else if (props.getValue("rollup") == "1")
+            rollups.insert(column, it.value());
+        else if (!it->formula.isEmpty())
             calculations.insert(column, it.value());
     }
-    if (calculations.isEmpty())
+    if (lookups.isEmpty() && rollups.isEmpty() && calculations.isEmpty())
         return true;
     const int id = row.value(0).toInt();
+    QMap<int, QVariant> currentCols;
+    for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it)
+        currentCols.insert(it.value(), row.value(it.value()));
     row.finish();
     QStringList assignments;
     QVariantList parameters;
+
+    for (auto it = lookups.cbegin(); it != lookups.cend(); ++it) {
+        MetadataPropertiesParser props(it->display);
+        const int linkFieldId = props.getValue("lookupLinkField").toInt();
+        const int targetCol = qMax(1, props.getValue("lookupTargetCol").toInt());
+        QVariant computed;
+        if (fields.contains(linkFieldId) && collection.columns.contains(linkFieldId)) {
+            const int linkCol = collection.columns.value(linkFieldId);
+            const int linkedRecordId = currentCols.value(linkCol).toInt();
+            MetadataPropertiesParser linkProps(fields.value(linkFieldId).display);
+            const auto target = readCollection(db, linkProps.getValue("linkCollection").toInt());
+            if (linkedRecordId > 0 && target.id && target.columns.values().contains(targetCol)) {
+                QSqlQuery lq(db);
+                lq.prepare(QString("SELECT \"%1\" FROM %2 WHERE _id=?").arg(targetCol).arg(target.table));
+                lq.addBindValue(linkedRecordId);
+                if (lq.exec() && lq.next())
+                    computed = lq.value(0).toString();
+            }
+        }
+        assignments.append(QString("\"%1\"=?").arg(it.key()));
+        parameters.append(computed);
+        values.insert(it->name.trimmed().toLower(), computed);
+    }
+
+    for (auto it = rollups.cbegin(); it != rollups.cend(); ++it) {
+        MetadataPropertiesParser props(it->display);
+        const auto target = readCollection(db, props.getValue("rollupCollection").toInt());
+        const int linkCol = props.getValue("rollupLinkCol").toInt();
+        const int targetCol = qMax(1, props.getValue("rollupTargetCol").toInt());
+        const QString op = props.getValue("rollupOp").toLower();
+        QVariant computed;
+        if (target.id && target.columns.values().contains(linkCol)) {
+            QSqlQuery rq(db);
+            if (op == "count") {
+                rq.prepare(QString("SELECT COUNT(*) FROM %1 WHERE CAST(\"%2\" AS INTEGER)=?").arg(target.table).arg(linkCol));
+                rq.addBindValue(id);
+                if (rq.exec() && rq.next())
+                    computed = QString::number(rq.value(0).toLongLong());
+            } else if (target.columns.values().contains(targetCol)) {
+                rq.prepare(QString("SELECT \"%1\" FROM %2 WHERE CAST(\"%3\" AS INTEGER)=? ORDER BY _id")
+                               .arg(targetCol).arg(target.table).arg(linkCol));
+                rq.addBindValue(id);
+                if (rq.exec()) {
+                    QStringList texts;
+                    QList<double> nums;
+                    while (rq.next()) {
+                        const QString s = rq.value(0).toString().trimmed();
+                        if (!s.isEmpty()) texts.append(s);
+                        bool ok = false;
+                        const double d = s.toDouble(&ok);
+                        if (ok && std::isfinite(d)) nums.append(d);
+                    }
+                    if (op == "join") {
+                        computed = texts.join(", ");
+                    } else if (!nums.isEmpty()) {
+                        double acc = nums.first();
+                        if (op == "sum" || op == "avg") {
+                            acc = 0.0;
+                            for (double d : nums) acc += d;
+                            if (op == "avg") acc /= nums.size();
+                        } else if (op == "min") {
+                            for (double d : nums) acc = qMin(acc, d);
+                        } else if (op == "max") {
+                            for (double d : nums) acc = qMax(acc, d);
+                        }
+                        computed = QString::number(acc, 'g', 12);
+                    }
+                }
+            }
+        }
+        assignments.append(QString("\"%1\"=?").arg(it.key()));
+        parameters.append(computed);
+        values.insert(it->name.trimmed().toLower(), computed);
+    }
+
     for (auto it = calculations.cbegin(); it != calculations.cend(); ++it) {
         const auto computed = FormulaEvaluator::evaluate(it->formula, values);
         assignments.append(QString("\"%1\"=?").arg(it.key()));
@@ -707,13 +926,20 @@ Reply writeRow(QSqlDatabase db, const Collection &collection, const WriteFields 
             const auto &edit = field.edit;
             const auto &display = field.display;
             MetadataPropertiesParser properties(display);
-            if (type == Field::TextType && (properties.getValue("calc") == "1" || properties.getValue("section") == "1")) {
+            if (type == Field::TextType && (properties.getValue("calc") == "1"
+                    || properties.getValue("section") == "1"
+                    || properties.getValue("lookup") == "1"
+                    || properties.getValue("rollup") == "1"
+                    || properties.getValue("button") == "1")) {
                 if (supplied)
-                    return error("read_only_field", "Skip calculated fields and section headings.");
+                    return error("read_only_field", "Skip calculated, lookup, rollup, button, and section fields.");
                 continue;
             }
             value = values.value(key).toVariant();
-            if (!update && !supplied && !protectedField && (field.autoIncrement || !field.defaultValue.isEmpty())) {
+            if (!update && !supplied && !protectedField && field.autoUuid) {
+                supplied = true;
+                value = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            } else if (!update && !supplied && !protectedField && (field.autoIncrement || !field.defaultValue.isEmpty())) {
                 supplied = true;
                 value = field.defaultValue;
                 if (field.autoIncrement) {

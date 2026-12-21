@@ -140,12 +140,13 @@ QVector<CollectionTemplate> builtInTemplates()
             {
                 {"Title", F::TextType, {}, {}, {}, QRect(0, 0, 2, 1)},
                 {"Favorite", F::CheckboxType, {}, {}, {}, QRect(2, 0, 1, 1)},
-                {"Tags", F::TextType, {}, {}, {}, QRect(0, 1, 2, 1)},
+                {"Tags", F::TextType, "tags:1;", {}, {}, QRect(0, 1, 2, 1)},
                 {"Rating", F::ProgressType, "rating:1;max:5;", {}, {}, QRect(2, 1, 1, 1)},
                 {"Source", F::URLTextType, {}, {}, {}, QRect(0, 2, 3, 1)},
                 {"Preview", F::FilesType, "gallery:1;", {}, {}, QRect(0, 3, 2, 3)},
                 {"Files", F::FilesType, {}, {}, {}, QRect(2, 3, 1, 3)},
-                {"Notes", F::TextType, "markdown:1;", {}, {}, QRect(0, 6, 3, 2)}
+                {"Notes", F::TextType, "markdown:1;", {}, {}, QRect(0, 6, 3, 2)},
+                {"Colors", F::TextType, "color:1;", {}, {}, QRect(0, 8, 3, 1)}
             }
         }
     };

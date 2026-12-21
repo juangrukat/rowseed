@@ -6,9 +6,11 @@
 
 import asyncio
 import base64
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
@@ -289,6 +291,161 @@ async def exercise(client, folder):
     exact = (await call("resolve_records", references=pasted))["results"]
     assert [r["title"] for r in exact] == ["Red Rose 1", "Oak", "Dog"]
     await call("resolve_records", references="tree db oak;" * 51, failure="1 to 50")
+
+    # Test new Phase 1 & Phase 2 field types
+    ext_schema = await call(
+        "create_collection",
+        name="Assets & Projects",
+        fields=[
+            {"name": "Name", "type": "text", "required": True},
+            {"name": "Budget", "type": "currency", "currency_symbol": "$", "precision": 2},
+            {"name": "Margin", "type": "percent", "precision": 1},
+            {"name": "Runtime", "type": "duration", "strict": True},
+            {"name": "Span", "type": "date_range", "strict": True},
+            {"name": "Seq", "type": "autonumber", "prefix": "AST-"},
+            {"name": "Tags", "type": "tags"},
+            {"name": "Color", "type": "color", "strict": True},
+            {"name": "Code", "type": "barcode"},
+            {"name": "Snippet", "type": "code"},
+            {"name": "Key", "type": "secret"},
+            {"name": "UID", "type": "uuid", "strict": True},
+            {"name": "Sign", "type": "signature"},
+            {"name": "Items", "type": "subtable", "subtable_columns": ["Part", "Qty"], "strict": True},
+            {"name": "Run", "type": "button", "button_label": "Stamp", "button_action": "stamp_date"},
+        ],
+    )
+    ext_id = ext_schema["id"]
+    ef = {f["name"]: str(f["id"]) for f in ext_schema["fields"]}
+    ext_rec = await call(
+        "insert_record",
+        collection_id=ext_id,
+        values={
+            ef["Name"]: "Hero Banner",
+            ef["Budget"]: 125.5,
+            ef["Margin"]: 42.5,
+            ef["Runtime"]: "1h 30m",
+            ef["Span"]: "2026-01-01..2026-01-15",
+            ef["Tags"]: "design, web",
+            ef["Color"]: "#FF0000, #00FF00",
+            ef["Code"]: "978-0131103627",
+            ef["Snippet"]: '{"ok": true}',
+            ef["Key"]: "super-secret",
+            ef["Items"]: '[{"Part":"Frame","Qty":"2"}]',
+        },
+    )
+    assert ext_rec["values"][ef["Seq"]] == "AST-0001"
+    assert len(ext_rec["values"][ef["UID"]]) == 36
+    await call(
+        "insert_record",
+        collection_id=ext_id,
+        values={ef["Name"]: "BadColor", ef["Color"]: "not-a-color"},
+        failure="hex color",
+    )
+
+    # Test lookup and rollup across linked collections
+    child_schema = await call(
+        "create_collection",
+        name="Tasks",
+        fields=[
+            {"name": "Task", "type": "text", "required": True},
+            {"name": "Project", "type": "link", "link_collection_id": ext_id, "link_display_column": 1},
+            {"name": "Hours", "type": "number"},
+        ],
+    )
+    child_id = child_schema["id"]
+    cf = {f["name"]: str(f["id"]) for f in child_schema["fields"]}
+    added_lookup = await call(
+        "add_field",
+        collection_id=child_id,
+        field={
+            "name": "Project Name",
+            "type": "lookup",
+            "lookup_link_field_id": int(cf["Project"]),
+            "lookup_target_column": 1,
+        },
+    )
+    lookup_fid = str(added_lookup["added_field_id"])
+    t1 = await call(
+        "insert_record",
+        collection_id=child_id,
+        values={cf["Task"]: "Mockup", cf["Project"]: str(ext_rec["id"]), cf["Hours"]: 3},
+    )
+    assert t1["values"][lookup_fid] == "Hero Banner"
+    added_rollup = await call(
+        "add_field",
+        collection_id=ext_id,
+        field={
+            "name": "Total Hours",
+            "type": "rollup",
+            "rollup_collection_id": child_id,
+            "rollup_link_column": 2,
+            "rollup_target_column": 3,
+            "rollup_op": "sum",
+        },
+    )
+    rollup_fid = str(added_rollup["added_field_id"])
+    refreshed = await call(
+        "update_record",
+        collection_id=ext_id,
+        record_id=ext_rec["id"],
+        values={ef["Name"]: "Hero Banner"},
+    )
+    assert float(refreshed["values"][rollup_fid]) == 3.0
+
+    # Test Eagle-style MCP tools (save_asset_from_url, save_web_clip, update_tags, search_by_color, find_duplicates)
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(png_bytes)
+
+        def log_message(self, *_):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), _Handler)
+    srv_thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    srv_thread.start()
+    try:
+        img_url = f"http://127.0.0.1:{srv.server_port}/swatch.png"
+        saved_asset = await call(
+            "save_asset_from_url",
+            collection_id=lib["id"],
+            url=img_url,
+            title="White Pixel",
+            tags="ui, reference",
+        )
+        assert saved_asset["dimensions"] == "1x1" and saved_asset["dominant_colors"]
+        clipped = await call(
+            "save_web_clip",
+            collection_id=lib["id"],
+            title="Design Article",
+            url="https://example.org/design",
+            excerpt="Clean layout notes.",
+            tags="article",
+        )
+        assert clipped["saved"]
+        tagged = await call(
+            "update_tags",
+            collection_id=lib["id"],
+            record_ids=[saved_asset["record_id"]],
+            add=["eagle", "UI"],
+            remove=["reference"],
+        )
+        assert tagged["records"][0]["tags"] == "ui, eagle"
+        color_hits = await call(
+            "search_by_color",
+            collection_id=lib["id"],
+            hex_color=saved_asset["dominant_colors"][0],
+            tolerance=20,
+        )
+        assert any(m["record_id"] == saved_asset["record_id"] for m in color_hits["matches"])
+        dups = await call("find_duplicates", collection_id=lib["id"])
+        assert dups["count"] >= 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
     assert tools == invoked, tools - invoked
     print(f"MCP integration passed for all {len(tools)} tools", flush=True)
 

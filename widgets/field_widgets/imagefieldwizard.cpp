@@ -38,20 +38,19 @@ ImageFieldWizard::~ImageFieldWizard()
     delete ui;
 }
 
+void ImageFieldWizard::setSignature(bool signature)
+{
+    m_signature = signature;
+}
+
 void ImageFieldWizard::getFieldProperties(QString &displayProperties,
                                          QString &editProperties,
                                          QString &triggerProperties)
 {
-    //create display properties metadata string
-    //nothing for now
-    Q_UNUSED(displayProperties);
+    if (m_signature)
+        displayProperties.append("signature:1;");
 
-    //create edit properties metadata string
-    //nothing for now
     Q_UNUSED(editProperties);
-
-    //create trigger properties metadata string
-    //nothing for now
     Q_UNUSED(triggerProperties);
 }
 
@@ -59,7 +58,9 @@ void ImageFieldWizard::loadField(const int fieldId, const int collectionId)
 {
     AbstractFieldWizard::loadField(fieldId, collectionId);
 
-    //no properties for now
+    MetadataEngine *meta = &MetadataEngine::getInstance();
+    MetadataPropertiesParser display(meta->getFieldProperties(meta->DisplayProperty, fieldId, collectionId));
+    m_signature = (display.getValue("signature") == "1");
 }
 
 

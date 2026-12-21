@@ -119,7 +119,7 @@ For one change across many records, use `bulk_update` with `record_ids` and a sh
 | Find records | `resolve_records`, `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record`, `view_image` |
 | Inspect and preview changes | `inspect_import`, `import_records`, `batch_records`, `bulk_update` |
 | Edit individual records | `insert_record`, `update_record`, `delete_record`, `attach_files` |
-| Organize a Visual Library | `list_libraries`, `import_library_files`, `save_link` |
+| Organize a Visual Library | `list_libraries`, `import_library_files`, `save_link`, `save_asset_from_url`, `save_web_clip`, `update_tags`, `search_by_color`, `find_duplicates` |
 | Manage structure | `rename_collection`, `delete_collection`, `add_field`, `modify_field`, `delete_field` |
 | Arrange forms | `get_form`, `preview_form`, `apply_form` |
 | Export and advanced access | `export_csv`, `query_sql` |

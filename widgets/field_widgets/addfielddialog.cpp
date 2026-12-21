@@ -236,6 +236,104 @@ void AddFieldDialog::nextButtonClicked()
             m_fieldType = MetadataEngine::TextType;
             break;
         }
+        case 23: {
+            auto *cur = new NumberFieldWizard(fieldName, this, m_currentMode);
+            cur->setPreset("currency");
+            m_currentWizard = cur;
+            m_fieldType = MetadataEngine::NumericType;
+            break;
+        }
+        case 24: {
+            auto *pct = new NumberFieldWizard(fieldName, this, m_currentMode);
+            pct->setPreset("percentage");
+            m_currentWizard = pct;
+            m_fieldType = MetadataEngine::NumericType;
+            break;
+        }
+        case 25: {
+            auto *autoNum = new NumberFieldWizard(fieldName, this, m_currentMode);
+            autoNum->setPreset("autonumber");
+            m_currentWizard = autoNum;
+            m_fieldType = MetadataEngine::NumericType;
+            break;
+        }
+        case 26: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("duration");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 27: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("dateRange");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 28: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("tags");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 29: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("color");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 30: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("barcode");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 31: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("code");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 32: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("secret");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 33: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("uuid");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 34: {
+            auto *w = new ImageFieldWizard(fieldName, this, m_currentMode);
+            w->setSignature(true);
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::ImageType;
+            break;
+        }
+        case 35: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("subtable");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
+        case 36: {
+            auto *w = new TextFieldWizard(fieldName, this, m_currentMode);
+            w->setVariant("button");
+            m_currentWizard = w;
+            m_fieldType = MetadataEngine::TextType;
+            break;
+        }
         default:
             return;
         }
@@ -364,6 +462,48 @@ void AddFieldDialog::updateFieldDescription()
     case 22:
         ui->descriptionLabel->setText(tr("Link to a record in another collection and jump straight to it with one click."));
         break;
+    case 23:
+        ui->descriptionLabel->setText(tr("Currency amount with symbol and fixed decimal places."));
+        break;
+    case 24:
+        ui->descriptionLabel->setText(tr("Percentage value formatted with a % suffix."));
+        break;
+    case 25:
+        ui->descriptionLabel->setText(tr("Auto-incrementing sequential ID for new records."));
+        break;
+    case 26:
+        ui->descriptionLabel->setText(tr("Elapsed duration such as 1h 30m, 45m, or 01:30:00."));
+        break;
+    case 27:
+        ui->descriptionLabel->setText(tr("Start and end date span (e.g. 2026-01-01..2026-01-15)."));
+        break;
+    case 28:
+        ui->descriptionLabel->setText(tr("Freeform comma-separated tags with autocomplete from existing values."));
+        break;
+    case 29:
+        ui->descriptionLabel->setText(tr("Hex color or palette (#RRGGBB) with an inline color swatch and picker."));
+        break;
+    case 30:
+        ui->descriptionLabel->setText(tr("Barcode, ISBN, UPC, or QR code identifier in monospace with quick copy."));
+        break;
+    case 31:
+        ui->descriptionLabel->setText(tr("Monospace multi-line code or JSON snippet block."));
+        break;
+    case 32:
+        ui->descriptionLabel->setText(tr("Masked secret field (license key, serial number) with show/hide and copy buttons."));
+        break;
+    case 33:
+        ui->descriptionLabel->setText(tr("Automatically generated unique UUID for each new record."));
+        break;
+    case 34:
+        ui->descriptionLabel->setText(tr("Handwritten signature or sketch pad saved directly as an image attachment."));
+        break;
+    case 35:
+        ui->descriptionLabel->setText(tr("Inline mini-table of child rows stored inside the record."));
+        break;
+    case 36:
+        ui->descriptionLabel->setText(tr("Per-record action button (copy reference, open URL, stamp date, or increment)."));
+        break;
     default:
         ui->descriptionLabel->setText(tr("Select a field type from "
                                          "the list on the left"));
@@ -461,6 +601,20 @@ void AddFieldDialog::init()
     ui->fieldTypeListWidget->addItem(tr("Video"));
     ui->fieldTypeListWidget->addItem(tr("Calculation"));
     ui->fieldTypeListWidget->addItem(tr("Link to Collection"));
+    ui->fieldTypeListWidget->addItem(tr("Currency"));
+    ui->fieldTypeListWidget->addItem(tr("Percentage"));
+    ui->fieldTypeListWidget->addItem(tr("Auto-number"));
+    ui->fieldTypeListWidget->addItem(tr("Duration"));
+    ui->fieldTypeListWidget->addItem(tr("Date Range"));
+    ui->fieldTypeListWidget->addItem(tr("Tags"));
+    ui->fieldTypeListWidget->addItem(tr("Color / Palette"));
+    ui->fieldTypeListWidget->addItem(tr("Barcode / QR"));
+    ui->fieldTypeListWidget->addItem(tr("Code / JSON"));
+    ui->fieldTypeListWidget->addItem(tr("Secret / Masked"));
+    ui->fieldTypeListWidget->addItem(tr("UUID"));
+    ui->fieldTypeListWidget->addItem(tr("Signature / Sketch"));
+    ui->fieldTypeListWidget->addItem(tr("Subtable"));
+    ui->fieldTypeListWidget->addItem(tr("Action Button"));
 }
 
 void AddFieldDialog::createConnections()
@@ -553,6 +707,41 @@ void AddFieldDialog::loadFieldStartProperties(int fieldId, int collectionId)
             fieldTypeInList = 21;
         else if (display.getValue("link") == "1")
             fieldTypeInList = 22;
+        else if (display.getValue("duration") == "1")
+            fieldTypeInList = 26;
+        else if (display.getValue("dateRange") == "1")
+            fieldTypeInList = 27;
+        else if (display.getValue("tags") == "1")
+            fieldTypeInList = 28;
+        else if (display.getValue("color") == "1")
+            fieldTypeInList = 29;
+        else if (display.getValue("barcode") == "1")
+            fieldTypeInList = 30;
+        else if (display.getValue("code") == "1")
+            fieldTypeInList = 31;
+        else if (display.getValue("secret") == "1")
+            fieldTypeInList = 32;
+        else if (display.getValue("uuid") == "1")
+            fieldTypeInList = 33;
+        else if (display.getValue("subtable") == "1")
+            fieldTypeInList = 35;
+        else if (display.getValue("button") == "1")
+            fieldTypeInList = 36;
+    } else if (fieldType == MetadataEngine::NumericType) {
+        MetadataPropertiesParser display(meta->getFieldProperties(MetadataEngine::DisplayProperty,
+                                                                  fieldId, collectionId));
+        MetadataPropertiesParser edit(editProperties);
+        if (display.getValue("displayMode") == "currency")
+            fieldTypeInList = 23;
+        else if (display.getValue("displayMode") == "percentage")
+            fieldTypeInList = 24;
+        else if (edit.getValue("autoInc") == "1")
+            fieldTypeInList = 25;
+    } else if (fieldType == MetadataEngine::ImageType) {
+        MetadataPropertiesParser display(meta->getFieldProperties(MetadataEngine::DisplayProperty,
+                                                                  fieldId, collectionId));
+        if (display.getValue("signature") == "1")
+            fieldTypeInList = 34;
     } else if (fieldType == MetadataEngine::ProgressType) {
         MetadataPropertiesParser display(meta->getFieldProperties(MetadataEngine::DisplayProperty,
                                                                        fieldId, collectionId));

@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Save to Rowseed",
-  "version": "1.0.0",
-  "description": "Save the current page as a link in an open local Visual Library.",
-  "permissions": ["activeTab", "nativeMessaging"],
+  "version": "1.1.0",
+  "description": "Save links, screenshots, and images directly into an open local Rowseed Visual Library.",
+  "permissions": ["activeTab", "nativeMessaging", "contextMenus", "scripting"],
+  "background": {"service_worker": "background.js"},
   "action": {"default_popup": "popup.html", "default_title": "Save to Rowseed"}
 }

@@ -4,17 +4,19 @@
 <title>Save to Rowseed</title>
 <style>
   :root {color-scheme: light dark; font: 14px system-ui}
-  body {width: 320px; margin: 18px}
-  h1 {font-size: 19px; margin: 0 0 14px}
+  body {width: 340px; margin: 16px}
+  h1 {font-size: 18px; margin: 0 0 12px}
   form, label {display: grid; gap: 6px}
-  form {gap: 12px}
+  form {gap: 10px}
   input, textarea, select, button {box-sizing: border-box; width: 100%; min-width: 0;
-    border: 1px solid #8299ab88; border-radius: 8px; padding: 9px; font: inherit}
+    border: 1px solid #8299ab88; border-radius: 8px; padding: 8px; font: inherit}
   label {min-width: 0; font-weight: 500}
   input, textarea, select {font-weight: 400}
   button {background: #00796b; color: white; cursor: pointer; font-weight: 600}
+  button.secondary {background: transparent; color: inherit; font-weight: 500}
   button:disabled {opacity: .55}
-  p {margin: 0; overflow-wrap: anywhere}
+  .row {display: grid; grid-template-columns: 1fr 1fr; gap: 8px}
+  p {margin: 0; overflow-wrap: anywhere; font-size: 13px}
 </style>
 <h1>Save to Rowseed</h1>
 <form>
@@ -22,8 +24,12 @@
   <label>Title<input id="title" maxlength="2048" required></label>
   <label>Page address<input id="url" type="url" maxlength="32768" required></label>
   <label>Tags<input id="tags" placeholder="Design, reading" maxlength="2048"></label>
-  <label>Notes<textarea id="notes" rows="3" maxlength="32768"></textarea></label>
+  <label>Notes<textarea id="notes" rows="2" maxlength="32768"></textarea></label>
   <button disabled>Save link</button>
+  <div class="row">
+    <button type="button" id="screenshotBtn" class="secondary" disabled>Save screenshot</button>
+    <button type="button" id="grabImagesBtn" class="secondary" disabled>Grab page images</button>
+  </div>
   <p role="status">Connecting to Rowseed…</p>
 </form>
 <script src="popup.js"></script>

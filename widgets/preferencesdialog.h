@@ -40,6 +40,9 @@ public:
     explicit PreferencesDialog(QWidget *parent = nullptr);
     ~PreferencesDialog();
 
+    /** Jump to a category page by its sidebar label (e.g. "Browser Capture", "AI & MCP") */
+    void selectCategory(const QString &label);
+
     /** Return whether the software reset button was clicked */
     bool softwareResetActivated();
 

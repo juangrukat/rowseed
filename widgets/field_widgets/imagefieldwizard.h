@@ -40,6 +40,7 @@ public:
                               = AbstractFieldWizard::NewEditMode);
     ~ImageFieldWizard();
 
+    void setSignature(bool signature);
     void getFieldProperties(QString &displayProperties,
                             QString &editProperties,
                             QString &triggerProperties);
@@ -47,6 +48,7 @@ public:
 
 private:
     Ui::ImageFieldWizard *ui;
+    bool m_signature = false;
 };
 
 #endif // IMAGEFIELDWIZARD_H

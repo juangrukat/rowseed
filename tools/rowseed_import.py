@@ -16,7 +16,21 @@ from mcp.server.fastmcp.exceptions import ToolError
 MAX_BYTES = 16 * 1024 * 1024
 MAX_ROWS = 100_000
 MAX_CELLS = 500_000
-READ_ONLY = {"created", "modified", "image", "gallery", "files", "video", "audio", "calculation", "section"}
+READ_ONLY = {
+    "created",
+    "modified",
+    "image",
+    "signature",
+    "gallery",
+    "files",
+    "video",
+    "audio",
+    "calculation",
+    "lookup",
+    "rollup",
+    "button",
+    "section",
+}
 
 
 def _object(pairs):
@@ -223,7 +237,7 @@ def _convert(field, value):
         if not text.isdecimal():
             raise ValueError("Expected a nonnegative integer.")
         return int(text)
-    if kind == "number":
+    if kind in {"number", "currency", "percent"}:
         if not math.isfinite(float(text)) or "_" in text:
             raise ValueError("Expected a finite number.")
         if text.lstrip("+-").isdigit() and abs(int(text)) > 2**53 - 1:

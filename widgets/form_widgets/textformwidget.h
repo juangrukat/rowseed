@@ -31,6 +31,8 @@ class QComboBox;
 class QToolButton;
 class QTextBrowser;
 class QFrame;
+class QTableWidget;
+class QWidget;
 class TextArea;
 
 
@@ -78,10 +80,14 @@ private:
     void openActionLink();
     void toggleMarkdownPreview(bool preview);
     void populateLinkChoices();
+    void updateColorSwatch();
+    void loadSubtable(const QString &json);
+    QString serializeSubtable() const;
 
     QLabel *m_fieldNameLabel;
     QHBoxLayout *m_headerLayout;
     QHBoxLayout *m_lineLayout;
+    QLabel *m_colorSwatch;
     QLineEdit *m_lineEdit;
     QComboBox *m_linkCombo;
     QToolButton *m_actionButton;
@@ -89,10 +95,16 @@ private:
     TextArea *m_textArea;
     QTextBrowser *m_markdownPreview;
     QFrame *m_sectionLine;
+    QWidget *m_subtableContainer;
+    QTableWidget *m_subtable;
+    QStringList m_subtableColumns;
+    bool m_updatingSubtable = false;
     QVBoxLayout *m_mainLayout;
     bool m_multiLine; /**< Indicates if the widget is displaying multiple lines */
     bool m_markEmpty; /**< If data is empty mark field */
-    QString m_variant; /**< Optional display variant: phone, markdown, location, section, calc, link */
+    QString m_variant;
+    QString m_buttonAction;
+    QString m_buttonLabel;
     int m_linkCollectionId = 0;
     int m_linkDisplayCol = 1;
 };

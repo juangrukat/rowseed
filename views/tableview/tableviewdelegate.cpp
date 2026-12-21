@@ -26,6 +26,8 @@
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QLocale>
 #include <QtWidgets/QMessageBox>
 #include <QUndoCommand>
@@ -589,6 +591,32 @@ void TableViewDelegate::paintTextType(QPainter *painter,
             //make background red style
             opt.backgroundBrush.setStyle(Qt::SolidPattern);
             opt.backgroundBrush.setColor(QColor(255,223,223));
+        }
+        if (parser.getValue("secret") == "1" && !dataString.isEmpty()) {
+            opt.text = QString::fromUtf8("••••••••");
+        } else if (parser.getValue("subtable") == "1" && !dataString.isEmpty()) {
+            const auto doc = QJsonDocument::fromJson(dataString.toUtf8());
+            if (doc.isArray())
+                opt.text = tr("%1 rows").arg(doc.array().size());
+        } else if (parser.getValue("button") == "1") {
+            const QString lbl = parser.getValue("buttonLabel");
+            opt.text = lbl.isEmpty() ? tr("[Action]") : "[" + lbl + "]";
+        } else if (parser.getValue("color") == "1" && !dataString.isEmpty()) {
+            const QString first = dataString.section(',', 0, 0).trimmed();
+            if (QColor::isValidColorName(first)) {
+                (opt.widget ? opt.widget->style() : QApplication::style())->drawPrimitive(
+                    QStyle::PE_PanelItemViewItem, &opt, painter, opt.widget);
+                QRect swatch(opt.rect.left() + 6, opt.rect.center().y() - 6, 12, 12);
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing, true);
+                painter->setBrush(QColor(first));
+                painter->setPen(opt.palette.mid().color());
+                painter->drawRoundedRect(swatch, 3, 3);
+                painter->restore();
+                QRect textRect = opt.rect.adjusted(24, 0, -4, 0);
+                painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, dataString);
+                return;
+            }
         }
     }
 

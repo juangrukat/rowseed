@@ -74,10 +74,31 @@ TextFieldWizard::TextFieldWizard(const QString &fieldName,
     linkForm->addRow(tr("Display field:"), m_linkDisplayCombo);
     m_linkBox->setVisible(false);
 
+    m_subtableBox = new QGroupBox(tr("Subtable Columns"), this);
+    auto *subForm = new QFormLayout(m_subtableBox);
+    m_subtableColsEdit = new QLineEdit("Item, Value", m_subtableBox);
+    m_subtableColsEdit->setPlaceholderText(tr("Comma-separated column names, e.g. Item, Qty, Price"));
+    subForm->addRow(tr("Columns:"), m_subtableColsEdit);
+    m_subtableBox->setVisible(false);
+
+    m_buttonBox = new QGroupBox(tr("Button Action"), this);
+    auto *btnForm = new QFormLayout(m_buttonBox);
+    m_buttonLabelEdit = new QLineEdit(fieldName, m_buttonBox);
+    m_buttonActionCombo = new QComboBox(m_buttonBox);
+    m_buttonActionCombo->addItem(tr("Copy record reference"), "copy_ref");
+    m_buttonActionCombo->addItem(tr("Open first URL"), "open_url");
+    m_buttonActionCombo->addItem(tr("Stamp today's date"), "stamp_date");
+    m_buttonActionCombo->addItem(tr("Increment first number"), "increment");
+    btnForm->addRow(tr("Label:"), m_buttonLabelEdit);
+    btnForm->addRow(tr("Action:"), m_buttonActionCombo);
+    m_buttonBox->setVisible(false);
+
     if (auto *vbox = qobject_cast<QVBoxLayout *>(layout())) {
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_extraBox);
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_formulaBox);
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_linkBox);
+        vbox->insertWidget(qMax(0, vbox->count() - 2), m_subtableBox);
+        vbox->insertWidget(qMax(0, vbox->count() - 2), m_buttonBox);
     }
 
     connect(ui->backButton, SIGNAL(clicked()),
@@ -96,11 +117,15 @@ TextFieldWizard::~TextFieldWizard()
 void TextFieldWizard::setVariant(const QString &variant)
 {
     m_variant = variant;
-    if (m_variant == "section") {
+    m_subtableBox->setVisible(m_variant == "subtable");
+    m_buttonBox->setVisible(m_variant == "button");
+    if (m_variant == "section" || m_variant == "button" || m_variant == "uuid"
+            || m_variant == "lookup" || m_variant == "rollup") {
         ui->requiredFieldCheckBox->setChecked(false);
         ui->requiredFieldCheckBox->setVisible(false);
         m_extraBox->setVisible(false);
         m_formulaBox->setVisible(false);
+        m_linkBox->setVisible(false);
     } else if (m_variant == "calc") {
         ui->requiredFieldCheckBox->setChecked(false);
         ui->requiredFieldCheckBox->setVisible(false);
@@ -111,6 +136,10 @@ void TextFieldWizard::setVariant(const QString &variant)
         m_extraBox->setVisible(false);
         m_formulaBox->setVisible(false);
         m_linkBox->setVisible(true);
+    } else if (m_variant == "subtable") {
+        m_extraBox->setVisible(false);
+        m_formulaBox->setVisible(false);
+        m_linkBox->setVisible(false);
     }
 }
 
@@ -134,7 +163,24 @@ void TextFieldWizard::getFieldProperties(QString &displayProperties,
             displayProperties.append("markEmpty:1;");
             editProperties.append("noEmpty:1;");
         }
-    } else if (m_variant != "section") {
+    } else if (m_variant == "uuid") {
+        editProperties.append("autoUuid:1;");
+    } else if (m_variant == "button") {
+        QString lbl = m_buttonLabelEdit->text().trimmed();
+        if (lbl.isEmpty()) lbl = tr("Run");
+        lbl.replace(":", "").replace(";", "");
+        const QString act = m_buttonActionCombo->currentData().toString();
+        displayProperties.append(QString("buttonLabel:%1;buttonAction:%2;").arg(lbl, act));
+    } else if (m_variant == "subtable") {
+        QStringList cols;
+        for (QString c : m_subtableColsEdit->text().split(',', Qt::SkipEmptyParts)) {
+            c = c.trimmed();
+            if (!c.isEmpty())
+                cols.append(c.replace(",", "\\comma").replace(":", "\\colon").replace(";", "\\semicolon"));
+        }
+        if (cols.isEmpty()) cols << "Item" << "Value";
+        displayProperties.append("subtableCols:" + cols.join(',') + ";");
+    } else if (m_variant != "section" && m_variant != "lookup" && m_variant != "rollup") {
         //create display properties metadata string
         if (ui->requiredFieldCheckBox->isChecked())
             displayProperties.append("markEmpty:1;");
@@ -165,11 +211,23 @@ void TextFieldWizard::loadField(const int fieldId, const int collectionId)
     QString displayProperties = meta->getFieldProperties(meta->DisplayProperty,
                                                          fieldId, collectionId);
     MetadataPropertiesParser displayParser(displayProperties);
-    for (const QString &variant : QStringList{"phone", "markdown", "location", "section", "calc", "link"}) {
+    for (const QString &variant : QStringList{"phone", "markdown", "location", "section", "calc", "link",
+                                              "duration", "dateRange", "tags", "color", "barcode", "code",
+                                              "secret", "uuid", "lookup", "rollup", "button", "subtable"}) {
         if (displayParser.getValue(variant) == "1") {
             setVariant(variant);
             break;
         }
+    }
+    if (m_variant == "button") {
+        const QString lbl = displayParser.getValue("buttonLabel");
+        if (!lbl.isEmpty()) m_buttonLabelEdit->setText(lbl);
+        const int ai = m_buttonActionCombo->findData(displayParser.getValue("buttonAction"));
+        if (ai >= 0) m_buttonActionCombo->setCurrentIndex(ai);
+    } else if (m_variant == "subtable") {
+        QString cols = displayParser.getValue("subtableCols");
+        cols.replace("\\comma", ",").replace("\\colon", ":").replace("\\semicolon", ";");
+        if (!cols.isEmpty()) m_subtableColsEdit->setText(cols);
     }
     if (m_variant == "calc") {
         QString formula = displayParser.getValue("formula");

@@ -13,7 +13,10 @@
 #include <QtCore/QVariant>
 #include <QtCore/QString>
 #include <QtCore/QObject>
+#include <QDate>
 #include <QDateTime>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QStringList>
 #include <QUrl>
@@ -90,9 +93,11 @@ QString FormWidgetValidator::strictError(MetadataEngine::FieldType type,
             return QObject::tr("Choose a complete value from the pick list.");
         return {};
     }
-    if (type == MetadataEngine::TextType
-            && MetadataPropertiesParser(displayProperties).getValue("section") == "1")
-        return {};
+    if (type == MetadataEngine::TextType) {
+        MetadataPropertiesParser display(displayProperties);
+        if (display.getValue("section") == "1" || display.getValue("button") == "1")
+            return {};
+    }
     if (rules.getValue("strict") != "1")
         return {};
 
@@ -117,6 +122,50 @@ QString FormWidgetValidator::strictError(MetadataEngine::FieldType type,
             }
             if (!phoneChars.match(text).hasMatch() || digits < 3)
                 return QObject::tr("Enter a valid phone number.");
+        } else if (display.getValue("color") == "1") {
+            static const QRegularExpression hexColor(R"(\A#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\z)");
+            const QStringList parts = text.split(',', Qt::SkipEmptyParts);
+            if (parts.isEmpty())
+                return QObject::tr("Enter a hex color such as #3B82F6.");
+            for (const QString &part : parts) {
+                if (!hexColor.match(part.trimmed()).hasMatch())
+                    return QObject::tr("Enter hex color values such as #3B82F6.");
+            }
+        } else if (display.getValue("duration") == "1") {
+            static const QRegularExpression clock(R"(\A\d{1,3}:[0-5]\d(?::[0-5]\d)?\z)");
+            static const QRegularExpression human(R"(\A(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+)s)?\z)",
+                                                  QRegularExpression::CaseInsensitiveOption);
+            const bool isClock = clock.match(text).hasMatch();
+            const auto hm = human.match(text);
+            const bool isHuman = hm.hasMatch() && (!hm.captured(1).isEmpty()
+                                                   || !hm.captured(2).isEmpty()
+                                                   || !hm.captured(3).isEmpty());
+            if (!isClock && !isHuman)
+                return QObject::tr("Enter a duration such as 1h 30m, 45m, or 01:30:00.");
+        } else if (display.getValue("dateRange") == "1") {
+            static const QRegularExpression range(
+                R"(\A(\d{4}-\d{2}-\d{2})\s*(?:\.\.|to|/)\s*(\d{4}-\d{2}-\d{2})\z)",
+                QRegularExpression::CaseInsensitiveOption);
+            const auto m = range.match(text);
+            if (!m.hasMatch())
+                return QObject::tr("Enter a date range such as 2026-01-01..2026-01-15.");
+            const QDate start = QDate::fromString(m.captured(1), Qt::ISODate);
+            const QDate end = QDate::fromString(m.captured(2), Qt::ISODate);
+            if (!start.isValid() || !end.isValid() || start > end)
+                return QObject::tr("Enter valid start and end dates with start on or before end.");
+        } else if (display.getValue("uuid") == "1") {
+            static const QRegularExpression uuidRe(
+                R"(\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z)");
+            if (!uuidRe.match(text).hasMatch())
+                return QObject::tr("Enter a valid UUID.");
+        } else if (display.getValue("subtable") == "1") {
+            const auto doc = QJsonDocument::fromJson(text.toUtf8());
+            if (!doc.isArray())
+                return QObject::tr("Enter a JSON array of row objects.");
+            for (const auto &entry : doc.array()) {
+                if (!entry.isObject())
+                    return QObject::tr("Each subtable row must be a JSON object.");
+            }
         }
         break;
     }

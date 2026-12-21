@@ -65,6 +65,21 @@ NumberFieldWizard::~NumberFieldWizard()
     delete ui;
 }
 
+void NumberFieldWizard::setPreset(const QString &preset)
+{
+    if (preset == "currency") {
+        ui->notationComboBox->setCurrentIndex(3);
+        ui->precisionSpinBox->setValue(2);
+    } else if (preset == "percentage") {
+        ui->notationComboBox->setCurrentIndex(4);
+        ui->precisionSpinBox->setValue(1);
+    } else if (preset == "autonumber") {
+        ui->notationComboBox->setCurrentIndex(0);
+        m_autoIncCheckBox->setChecked(true);
+    }
+    updateNotationBox();
+}
+
 void NumberFieldWizard::getFieldProperties(QString &displayProperties,
                                            QString &editProperties,
                                            QString &triggerProperties)

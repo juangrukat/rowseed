@@ -43,6 +43,7 @@ public:
                                = AbstractFieldWizard::NewEditMode);
     ~NumberFieldWizard();
 
+    void setPreset(const QString &preset);
     void getFieldProperties(QString &displayProperties,
                             QString &editProperties,
                             QString &triggerProperties);

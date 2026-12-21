@@ -33,8 +33,12 @@
 #include <QtCore/QMimeData>
 #include <QtCore/QList>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QDialog>
+#include <QtWidgets/QDialogButtonBox>
 #include <QtGui/QDragEnterEvent>
 #include <QtGui/QDropEvent>
+#include <QtGui/QPainter>
+#include <QtCore/QTemporaryFile>
 #include <QUndoStack>
 #include <QtGui/QDrag>
 
@@ -81,6 +85,9 @@ ImageFormWidget::ImageFormWidget(QWidget *parent) :
     m_browseButton = new QPushButton(tr("or click here..."), m_noImageFrame);
     m_browseButton->setFlat(true);
     m_browseButton->setStyleSheet("color: grey;");
+    m_drawButton = new QPushButton(tr("Draw Signature…"), this);
+    m_drawButton->setVisible(false);
+    connect(m_drawButton, &QPushButton::clicked, this, &ImageFormWidget::drawSignatureClicked);
     m_browseLayout = new QHBoxLayout;
     m_browseLayout->addStretch();
     m_browseLayout->addWidget(m_browseButton);
@@ -101,6 +108,7 @@ ImageFormWidget::ImageFormWidget(QWidget *parent) :
 
     //main layout
     m_mainLayout->addWidget(m_fieldNameLabel);
+    m_mainLayout->addWidget(m_drawButton);
     m_mainLayout->addWidget(m_imageLabel);
     m_mainLayout->addWidget(m_noImageFrame);
 
@@ -213,9 +221,66 @@ QVariant ImageFormWidget::getData() const
 
 void ImageFormWidget::loadMetadataDisplayProperties(const QString &metadata)
 {
-    Q_UNUSED(metadata);
+    MetadataPropertiesParser parser(metadata);
+    m_signatureMode = (parser.getValue("signature") == "1");
+    m_drawButton->setVisible(m_signatureMode);
+}
 
-    //none for now
+void ImageFormWidget::drawSignatureClicked()
+{
+    class SignatureCanvas : public QWidget {
+    public:
+        QImage image{480, 180, QImage::Format_ARGB32};
+        bool drawing = false;
+        QPoint last;
+        explicit SignatureCanvas(QWidget *parent = nullptr) : QWidget(parent) {
+            setFixedSize(480, 180);
+            clear();
+        }
+        void clear() {
+            image.fill(Qt::white);
+            update();
+        }
+    protected:
+        void paintEvent(QPaintEvent *) override {
+            QPainter p(this);
+            p.drawImage(0, 0, image);
+            p.setPen(QColor(200, 200, 200));
+            p.drawRect(rect().adjusted(0, 0, -1, -1));
+        }
+        void mousePressEvent(QMouseEvent *e) override {
+            if (e->button() == Qt::LeftButton) { drawing = true; last = e->pos(); }
+        }
+        void mouseMoveEvent(QMouseEvent *e) override {
+            if (!drawing) return;
+            QPainter p(&image);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(QColor(24, 24, 27), 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawLine(last, e->pos());
+            last = e->pos();
+            update();
+        }
+        void mouseReleaseEvent(QMouseEvent *) override { drawing = false; }
+    };
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Draw Signature"));
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *canvas = new SignatureCanvas(&dlg);
+    layout->addWidget(canvas);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dlg);
+    auto *clearBtn = buttons->addButton(tr("Clear"), QDialogButtonBox::ResetRole);
+    connect(clearBtn, &QPushButton::clicked, canvas, &SignatureCanvas::clear);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        const QString tempPath = QDir::tempPath() + "/rowseed-signature-"
+                + QString::number(QDateTime::currentMSecsSinceEpoch()) + ".png";
+        if (canvas->image.save(tempPath, "PNG"))
+            importImage(tempPath);
+    }
 }
 
 

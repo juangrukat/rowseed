@@ -8,6 +8,7 @@
 
 #include "preferencesdialog.h"
 #include "mcpsetuppage.h"
+#include "browsercapturepage.h"
 #include "../components/recordreferences.h"
 #include "ui_preferencesdialog.h"
 #include "../components/settingsmanager.h"
@@ -45,6 +46,9 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
     resize(750, 560);
     ui->stackedWidget->addWidget(new McpSetupPage(QCoreApplication::applicationFilePath(), this));
     ui->listWidget->addItem(new QListWidgetItem(QIcon(":/images/icons/rowseed.png"), tr("AI & MCP")));
+
+    ui->stackedWidget->addWidget(new BrowserCapturePage(QCoreApplication::applicationFilePath(), this));
+    ui->listWidget->addItem(new QListWidgetItem(QIcon(":/images/icons/browser.png"), tr("Browser Capture")));
 
     auto *links = new QWidget(this);
     ui->stackedWidget->addWidget(links);
@@ -157,6 +161,16 @@ PreferencesDialog::~PreferencesDialog()
 
     if (m_settingsManager)
         delete m_settingsManager;
+}
+
+void PreferencesDialog::selectCategory(const QString &label)
+{
+    for (int i = 0; i < ui->listWidget->count(); ++i) {
+        if (ui->listWidget->item(i)->text() == label) {
+            ui->listWidget->setCurrentRow(i);
+            return;
+        }
+    }
 }
 
 bool PreferencesDialog::softwareResetActivated()

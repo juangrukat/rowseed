@@ -61,6 +61,11 @@ private:
     QGroupBox *m_linkBox;
     QComboBox *m_linkCollectionCombo;
     QComboBox *m_linkDisplayCombo;
+    QGroupBox *m_subtableBox;
+    QLineEdit *m_subtableColsEdit;
+    QGroupBox *m_buttonBox;
+    QLineEdit *m_buttonLabelEdit;
+    QComboBox *m_buttonActionCombo;
 };
 
 #endif // TEXTFIELDWIZARD_H

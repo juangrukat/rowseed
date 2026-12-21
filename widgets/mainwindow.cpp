@@ -2054,6 +2054,21 @@ void MainWindow::createMenu()
     m_toolsMenu->addMenu(m_recordsMenu);
     m_toolsMenu->addMenu(m_databaseMenu);
     m_toolsMenu->addSeparator();
+    auto *browserCaptureAction = m_toolsMenu->addAction(QIcon(":/images/icons/browser.png"),
+                                                        tr("Browser Capture Setup…"));
+    connect(browserCaptureAction, &QAction::triggered, this, [this] {
+        PreferencesDialog dialog(this);
+        dialog.selectCategory(tr("Browser Capture"));
+        dialog.exec();
+    });
+    auto *aiMcpAction = m_toolsMenu->addAction(QIcon(":/images/icons/rowseed.png"),
+                                               tr("AI & MCP Setup…"));
+    connect(aiMcpAction, &QAction::triggered, this, [this] {
+        PreferencesDialog dialog(this);
+        dialog.selectCategory(tr("AI & MCP"));
+        dialog.exec();
+    });
+    m_toolsMenu->addSeparator();
     m_toolsMenu->addAction(m_settingsAction);
 
 #ifdef Q_OS_MACOS
