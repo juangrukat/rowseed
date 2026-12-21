@@ -87,6 +87,10 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                 const auto request = QJsonDocument::fromJson(bytes);
                 if (!bytes.endsWith('\n') || !request.isObject()) {
                     reply.body = transportError("Send one valid JSON object.");
+                } else if (request.object().value("version").toInt() == 1 &&
+                           request.object().value("method").toString() == "ping") {
+                    // Preferences can check connectivity without accessing the workspace.
+                    reply.body = {{"result", QJsonObject{{"app", "Rowseed"}}}};
                 } else if (QApplication::activeModalWidget()) {
                     reply.body = {{"error", QJsonObject{{"code", "workspace_busy"},
                                                         {"message", "Close the open Rowseed dialog and try again."}}}};

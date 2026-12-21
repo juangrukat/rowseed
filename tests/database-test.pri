@@ -1,3 +1,4 @@
+CONFIG += c++17
 QT += sql widgets testlib
 
 SOURCES += \
@@ -26,3 +27,6 @@ RESOURCES += $$PWD/../resources/resources.qrc
 SOURCES += $$PWD/../components/collectiontemplates.cpp
 HEADERS += $$PWD/../components/collectiontemplates.h
 SOURCES += $$PWD/../components/organizer.cpp
+
+SOURCES += $$PWD/../components/recordreferences.cpp
+HEADERS += $$PWD/../components/recordreferences.h

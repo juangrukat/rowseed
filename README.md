@@ -110,7 +110,7 @@ make macos BUILD_DIR=build/qt6
 open build/qt6/macos/Rowseed.app
 ```
 
-The build script bundles Qt and signs the app locally. If Homebrew reports a Qt 5 conflict, see the [build and deployment notes](doc/deployment/README.md). The minimum macOS version depends on the installed Qt frameworks.
+The build script bundles Qt and signs the app locally. To install this build, quit Rowseed and drag `build/qt6/macos/Rowseed.app` into Applications. Open the installed copy before configuring MCP so your client keeps working after a build cleanup. If Homebrew reports a Qt 5 conflict, see the [build and deployment notes](doc/deployment/README.md). The minimum macOS version depends on the installed Qt frameworks.
 
 ### Linux and Windows
 
@@ -150,7 +150,21 @@ The default workspace is `~/Documents/Rowseed`. Change it in **Preferences → G
 
 To move a workspace, close Rowseed and copy the entire folder so attachments travel with their records.
 
+## Refer to records in an AI chat
+
+In the 2.7.2 development build, connect your assistant using [AI & MCP](#automation). You can ask it a question like this.
+
+> Compare flowers db red rose 1; tree db oak; animal db dog. Use resolve_records, flag missing or ambiguous matches, and show which record each fact came from.
+
+The names before “db” identify collections or linked databases. The rest is the exact record title, ignoring case. For precise matches, select records, choose **Edit → Copy Record References** (⌘ Shift C on macOS, Ctrl Shift C elsewhere) and paste into chat. You can paste several selections on separate lines. If the record changes, copy a fresh reference.
+
+For separate workspaces, go to **Preferences → References → Link database** and select the other workspace’s `data.db`. This enables [read-only reference lookup](tools/README.md#record-references) for that file.
+
 ## Automation
+
+Open **Preferences → AI & MCP** and click **Set up and test**. If prompted, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and retry. Select **Add to Codex** if available, or copy the configuration for your client. Close Preferences, leave Rowseed open and restart your client. Ask it to list your Rowseed collections.
+
+The setup page is available in the 2.7.1 development build. The [2.7.0 release](https://github.com/juangrukat/rowseed/releases/tag/v2.7.0) uses [manual configuration](tools/README.md#manual-configuration).
 
 The [MCP import guide](tools/README.md#import-a-file) covers CSV, TSV, Excel (.xlsx), JSON and JSONL. Inspect a file, map columns and preview inserts or updates before applying them. You can also edit records in batches, open saved views and add files or links to a Visual Library.
 

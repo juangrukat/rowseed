@@ -12,7 +12,7 @@ win32:lessThan(QT_MAJOR_VERSION, 6) {
 
 macx {
     TARGET = Rowseed
-    VERSION = 2.7.0
+    VERSION = 2.7.2
     QMAKE_INFO_PLIST = resources/Rowseed-Info.plist
     OBJECTIVE_SOURCES += widgets/macsystemsymbol.mm
 }
@@ -257,3 +257,9 @@ HEADERS += utils/csvreader.h
 
 SOURCES += components/collectiontemplates.cpp
 HEADERS += components/collectiontemplates.h
+
+SOURCES += widgets/mcpsetuppage.cpp
+HEADERS += widgets/mcpsetuppage.h
+
+SOURCES += components/recordreferences.cpp
+HEADERS += components/recordreferences.h

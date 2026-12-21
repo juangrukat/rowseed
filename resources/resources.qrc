@@ -1,5 +1,7 @@
 <RCC>
     <qresource prefix="/">
+        <file alias="mcp/rowseed_mcp.py">../tools/rowseed_mcp.py</file>
+        <file alias="mcp/rowseed_import.py">../tools/rowseed_import.py</file>
         <file>material.qss</file>
         <file>material-icons/check.svg</file>
         <file>material-icons/radio.svg</file>

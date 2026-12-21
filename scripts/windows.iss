@@ -1,10 +1,10 @@
 [Setup]
 AppName=Rowseed
-AppVersion=2.7.0
+AppVersion=2.7.2
 DefaultDirName={localappdata}\Programs\Rowseed
 PrivilegesRequired=lowest
 OutputDir=..\build\windows
-OutputBaseFilename=Rowseed-2.7.0-windows-x64
+OutputBaseFilename=Rowseed-2.7.2-windows-x64
 SetupIconFile=..\resources\images\icons\rowseed.ico
 UninstallDisplayIcon={app}\Rowseed.exe
 ArchitecturesAllowed=x64compatible

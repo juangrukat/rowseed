@@ -231,3 +231,9 @@ HEADERS += $$PWD/../../utils/csvreader.h
 
 SOURCES += $$PWD/../../components/collectiontemplates.cpp
 HEADERS += $$PWD/../../components/collectiontemplates.h
+
+SOURCES += $$PWD/../../widgets/mcpsetuppage.cpp
+HEADERS += $$PWD/../../widgets/mcpsetuppage.h
+
+SOURCES += $$PWD/../../components/recordreferences.cpp
+HEADERS += $$PWD/../../components/recordreferences.h

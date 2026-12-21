@@ -1,5 +1,18 @@
 CHANGELOG
 
+Version 2.7.2 (unreleased)
+==========================
+
+- Copy selected record references for AI chats and resolve several by title or exact reference in one request.
+- Link additional Rowseed databases for read-only reference lookups in Preferences.
+- Include resolved local attachment paths in `get_record` and add `view_image` to the MCP server for direct image viewing.
+
+Version 2.7.1 (unreleased)
+==========================
+
+- Added AI & MCP setup in Preferences with a bundled server, connection check and Codex registration.
+- Show the full patch version in Finder so different builds are easier to identify.
+
 Version 2.7.0
 =============
 

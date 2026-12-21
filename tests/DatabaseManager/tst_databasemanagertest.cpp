@@ -2,6 +2,7 @@
 #include <QtTest/QtTest>
 #include <QtSql/QSqlDatabase>
 #include <QtSql/QSqlQuery>
+#include <QSqlError>
 #include <QFile>
 #include <QImage>
 #include <QScopedPointer>
@@ -10,6 +11,7 @@
 #include "../../components/filemanager.h"
 #include "../../components/collectionpreferences.h"
 #include "../../components/workspaceapi.h"
+#include "../../components/recordreferences.h"
 #include "../../models/standardmodel.h"
 #include <QJsonArray>
 #include "../testworkspace.h"
@@ -29,6 +31,7 @@ private Q_SLOTS:
     void testGalleryCopies();
     void testCollectionAutomation();
     void testBatchAutomation();
+    void testRecordReferences();
     void testLegacyWorkspaceBackupRoundTrip();
 
 private:
@@ -241,6 +244,73 @@ void DatabaseManagerTest::testCollectionAutomation()
     QVERIFY(query.exec());
 }
 
+void DatabaseManagerTest::testRecordReferences()
+{
+    auto send = [](QString method, QJsonObject params) {
+        return WorkspaceApi::execute({{"version", 1}, {"method", method}, {"params", params}})
+                .body.value("result").toObject();
+    };
+    const auto create = send("create_collection", {{"name", "Flowers"}, {"fields", QJsonArray{
+        QJsonObject{{"name", "Name"}, {"type", "text"}}}}});
+    const int id = create.value("id").toInt();
+    QVERIFY(id > 0);
+    const auto key = QString::number(create.value("fields").toArray().first().toObject().value("id").toInt());
+    const QJsonObject rose{{"collection_id", id}, {"values", QJsonObject{{key, "Red Rose 1"}}}};
+    const int rid = send("insert_record", rose).value("id").toInt();
+    QVERIFY(rid > 0);
+    auto resolve = [&](QString text) {
+        return send("resolve_records", {{"references", text}}).value("results").toArray().at(0).toObject();
+    };
+    const auto found = resolve("flowers db red rose 1");
+    QCOMPARE(found.value("status").toString(), QString("resolved"));
+    const auto ref = found.value("reference").toString();
+    QVERIFY(ref.startsWith("rowseed://"));
+    QCOMPARE(resolve(ref).value("record_id").toInt(), rid);
+    QVERIFY(send("insert_record", rose).value("id").toInt() > rid);
+    QCOMPARE(resolve("flowers db Red Rose 1").value("status").toString(), QString("ambiguous"));
+    QCOMPARE(resolve(ref).value("record_id").toInt(), rid);
+    QCOMPARE(resolve("flowers db rose").value("status").toString(), QString("not_found"));
+    QVERIFY(send("update_record", {{"collection_id", id}, {"record_id", rid},
+                                  {"values", QJsonObject{{key, "Pink Rose"}}}}).contains("id"));
+    QCOMPARE(resolve(ref).value("status").toString(), QString("stale"));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto db = DatabaseManager::getInstance().getDatabasePath();
+    const auto tree = dir.filePath("Tree.db");
+    const auto animal = dir.filePath("Animal.db");
+    for (const auto &path : {tree, animal}) {
+        QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+        q.prepare("VACUUM INTO ?");
+        q.addBindValue(path);
+        QVERIFY2(q.exec(), qPrintable(q.lastError().text()));
+    }
+    QVERIFY(!RecordReferences::linkDatabase(db));
+    QVERIFY(RecordReferences::linkDatabase(tree));
+    QVERIFY(!RecordReferences::linkDatabase(tree));
+    QVERIFY(RecordReferences::linkDatabase(animal));
+    const auto external = resolve("tree/flowers db pink rose");
+    QCOMPARE(external.value("status").toString(), QString("resolved"));
+    QVERIFY(!external.value("active_workspace").toBool(true));
+    QCOMPARE(external.value("record_id").toInt(), rid);
+    const auto linked = external.value("reference").toString();
+    QVERIFY(!linked.isEmpty());
+    QCOMPARE(resolve(linked).value("source").toString(), QString("Tree"));
+    QCOMPARE(resolve("animal db pink rose").value("source").toString(), QString("Animal"));
+    QCOMPARE(resolve("flowers db pink rose").value("candidates").toArray().size(), 3);
+    const auto lines = RecordReferences::copy(id, {rid});
+    QCOMPARE(lines.size(), 1);
+    QVERIFY(resolve(lines.first()).value("active_workspace").toBool());
+    RecordReferences::unlinkDatabase(tree);
+    QCOMPARE(resolve(linked).value("status").toString(), QString("not_found"));
+    QVERIFY(QFile::exists(tree));
+    const auto stored = QFileInfo(animal).canonicalFilePath();
+    QVERIFY(QFile::remove(animal));
+    QCOMPARE(resolve("animal db pink rose").value("status").toString(), QString("unavailable"));
+    QVERIFY(!QFile::exists(animal));
+    RecordReferences::unlinkDatabase(stored);
+    QVERIFY(RecordReferences::databases().isEmpty());
+}
+
 void DatabaseManagerTest::testBatchAutomation()
 {
     auto call = [](QString method, QJsonObject params) {
@@ -297,6 +367,15 @@ void DatabaseManagerTest::testBatchAutomation()
                        {"paths",QJsonArray{note.fileName(),source.filePath("missing")}}};
     QVERIFY(call("attach_files",attach).contains("error"));
     QCOMPARE(QDir(FileManager().getFilesDirectory()).entryList(QDir::Files),before);
+    attach.insert("paths",QJsonArray{note.fileName()});
+    QVERIFY(call("attach_files",attach).contains("result"));
+    const auto withAttachment = call("get_record",{{"collection_id",id},{"record_id",record.value("id")}}).value("result").toObject();
+    const auto fieldAttachments = withAttachment.value("attachments").toObject()
+        .value(QString::number(fields.at(2).toObject().value("id").toInt())).toArray();
+    QCOMPARE(fieldAttachments.size(),1);
+    const QString attachmentPath = fieldAttachments.first().toObject().value("path").toString();
+    QVERIFY(QFileInfo::exists(attachmentPath));
+    QVERIFY(attachmentPath.startsWith(QDir::cleanPath(FileManager().getFilesDirectory())));
     QVERIFY(call("export_csv",{{"collection_id",id},{"output_path",note.fileName()}}).contains("error"));
     QVERIFY(note.open(QIODevice::ReadOnly));
     QCOMPARE(note.readAll(),QByteArray("sample"));

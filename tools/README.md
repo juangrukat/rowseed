@@ -4,8 +4,17 @@ An MCP client can work with the workspace open in Rowseed. It can build collecti
 
 ## Connect a client
 
+1. Install Rowseed in its permanent location, open the workspace you want to use, and go to **Preferences → AI & MCP**. If you have the original v2.7.0 release, use [manual configuration](#manual-configuration).
+2. Click **Set up and test**. If uv is missing, follow the [installation instructions](https://docs.astral.sh/uv/getting-started/installation/) and retry. Rowseed saves its bundled scripts in your local application data folder. The first check can download Python and dependencies. It checks tool discovery and the local connection without opening any records.
+3. For Codex, click **Add to Codex** if available. This uses the installed Codex CLI and skips an existing `rowseed` entry. Alternatively, choose the command, TOML or JSON format and click **Copy**. Merge the settings without replacing other servers.
+4. Close Preferences, keep Rowseed open and restart your client. Ask it to list your Rowseed collections. This last step confirms the client connection.
+
+After moving or upgrading the app, repeat the check and update any old paths in the client. To disconnect, remove the Rowseed server from your client. Only connect clients you trust with local files and write access to your workspace.
+
+## Manual configuration
+
 1. Build and open [Rowseed](../README.md#build-rowseed). Select the intended workspace and close any modal dialog.
-2. Install Python 3.10+ and `uv`. Keep `rowseed_import.py` beside `rowseed_mcp.py`.
+2. Install `uv` and download the matching source archive. Keep `rowseed_import.py` beside `rowseed_mcp.py`.
 3. Add the following server to your MCP client. Use absolute paths on your machine. On Linux or Windows, give `--app` the executable path.
 4. Restart the client. Ask it to list the collections and confirm you recognize the workspace.
 
@@ -16,7 +25,7 @@ An MCP client can work with the workspace open in Rowseed. It can build collecti
       "command": "uv",
       "args": [
         "run", "--script", "/path/to/rowseed/tools/rowseed_mcp.py",
-        "--app", "/path/to/rowseed/build/qt6/macos/Rowseed.app"
+        "--app", "/Applications/Rowseed.app"
       ]
     }
   }
@@ -34,6 +43,20 @@ If the client cannot find `uv`, use its full path. The first run may download Py
 > Find all untagged references in my Visual Library. Preview setting their Tags to “research” and show me which records will change.
 
 > Create a Projects & Tasks collection from the template. Import the tasks from my CSV, match Status by label, then list everything due this week.
+
+## Record references
+
+Pass up to 50 semicolon-separated or newline-separated items to `resolve_records`. Results follow input order.
+
+```json
+{"references": "flowers db red rose 1; tree db oak; animal db dog"}
+```
+
+- Use `collection db title`, `database db title` or `database/collection db title`. A database name comes from the containing folder for `data.db`, or the filename without the extension for other files. A title comes from the library title field or the first text field. Blank titles use `#` followed by the record ID. Case and extra spaces are ignored.
+- Use **Edit → Copy Record References** to disambiguate titles, including those with semicolons. The copied text includes the collection, title and a `rowseed://` identifier. The identifier depends on the file location, collection, record ID, field names and stored values. A changed record can return `stale`. Moving or unlinking the file can break a reference. These references identify a snapshot and do not grant access.
+- Results include named fields with stored values. Ask for clarification on `ambiguous`, `not_found`, `invalid`, `unavailable` or `stale`. Up to ten candidates are shown per ambiguous item. Never use linked IDs for edits. Only use active-workspace tools after checking `active_workspace` and reading the current revision.
+- **Preferences → References** controls which additional files the lookup can read from this workspace. Linking gives connected assistants access to matching records in that file. Unlinking leaves the database intact. If a linked file is unavailable, restore it or unlink it before retrying a name lookup.
+- If your assistant still shows 31 tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `resolve_records` among the 32 tools.
 
 ## Import a file
 
@@ -93,7 +116,7 @@ For one change across many records, use `bulk_update` with `record_ids` and a sh
 | Workflow | Tools |
 | --- | --- |
 | Discover and create | `list_templates`, `create_from_template`, `list_collections`, `describe_collection`, `create_collection` |
-| Find records | `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record` |
+| Find records | `resolve_records`, `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record`, `view_image` |
 | Inspect and preview changes | `inspect_import`, `import_records`, `batch_records`, `bulk_update` |
 | Edit individual records | `insert_record`, `update_record`, `delete_record`, `attach_files` |
 | Organize a Visual Library | `list_libraries`, `import_library_files`, `save_link` |

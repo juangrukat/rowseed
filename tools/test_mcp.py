@@ -5,6 +5,7 @@
 """Run only from GuiSmokeTest::testMcp against its temporary app and socket."""
 
 import asyncio
+import base64
 import json
 import os
 import tempfile
@@ -169,17 +170,49 @@ async def exercise(client, folder):
     target = {"collection_id": lib["id"], "target": library["target"]}
     imported = await call("import_library_files", **target, paths=[str(csv)])
     details = await call("get_record", collection_id=lib["id"], record_id=imported["record_ids"][0])
-    assert any(a and a[0]["name"] == csv.name for a in details["attachments"].values())
+    csv_att = next(a[0] for a in details["attachments"].values() if a and a[0]["name"] == csv.name)
+    assert Path(csv_att["path"]).is_file()
+    await call("view_image", collection_id=lib["id"], record_id=details["id"], failure="No supported image")
+    await call(
+        "view_image",
+        collection_id=lib["id"],
+        record_id=details["id"],
+        attachment_id=csv_att["id"],
+        failure="Unsupported image",
+    )
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII="
+    )
+    pixel = folder / "pixel.png"
+    pixel.write_bytes(png_bytes)
     file_id = next(field["id"] for field in lib["fields"] if field["type"] == "files")
     attached = await call(
         "attach_files",
         collection_id=lib["id"],
         field_id=file_id,
         record_id=details["id"],
-        paths=[str(exported)],
+        paths=[str(exported), str(pixel)],
         revision=details["revision"],
     )
-    assert len(attached["attached_file_ids"]) == 1
+    assert len(attached["attached_file_ids"]) == 2
+    img_reply = await client.call_tool(
+        "view_image", {"collection_id": lib["id"], "record_id": details["id"]}
+    )
+    assert not img_reply.isError and img_reply.content[0].type == "image"
+    assert img_reply.content[0].mimeType == "image/png"
+    assert base64.b64decode(img_reply.content[0].data) == png_bytes
+    img_by_id = await client.call_tool(
+        "view_image",
+        {
+            "collection_id": lib["id"],
+            "record_id": details["id"],
+            "attachment_id": attached["attached_file_ids"][1],
+        },
+    )
+    assert not img_by_id.isError and base64.b64decode(img_by_id.content[0].data) == png_bytes
+    await call(
+        "view_image", collection_id=lib["id"], record_id=details["id"], attachment_id=999999, failure="not found"
+    )
     bookmark = await call("save_link", **target, title="Example", url="https://example.org")
     assert bookmark["record_id"] != details["id"]
     assert len((await call("list_records", collection_id=lib["id"]))["records"]) == 2
@@ -243,6 +276,19 @@ async def exercise(client, folder):
     large = folder / "large.json"
     large.write_text(json.dumps([{"Item": "A" * 1024 * 1024}]))
     await call("import_records", collection_id=inv, path=str(large), failure="1 MiB")
+    for name, title in [("Flowers", "Red Rose 1"), ("Tree", "Oak"), ("Animal", "Dog")]:
+        group = await call("create_collection", name=name, fields=[{"name": "Name", "type": "text"}])
+        values = {str(group["fields"][0]["id"]): title}
+        await call("insert_record", collection_id=group["id"], values=values)
+    example = "flowers db red rose 1; tree db oak; animal db dog"
+    results = (await call("resolve_records", references=example))["results"]
+    assert [r["fields"][0]["value"] for r in results] == ["Red Rose 1", "Oak", "Dog"]
+    assert len({r["collection_id"] for r in results}) == 3
+    assert all(r["active_workspace"] and r["status"] == "resolved" for r in results)
+    pasted = "\n".join(f'{r["collection"]} · {r["title"]} [{r["reference"]}]' for r in results)
+    exact = (await call("resolve_records", references=pasted))["results"]
+    assert [r["title"] for r in exact] == ["Red Rose 1", "Oak", "Dog"]
+    await call("resolve_records", references="tree db oak;" * 51, failure="1 to 50")
     assert tools == invoked, tools - invoked
     print(f"MCP integration passed for all {len(tools)} tools", flush=True)
 
@@ -250,17 +296,10 @@ async def exercise(client, folder):
 async def main():
     if not Path.home().name.startswith("rowseed-mcp-") or not os.environ.get("ROWSEED_TEST_MCP"):
         raise SystemExit("Use the isolated GuiSmoke MCP runner.")
-    server = StdioServerParameters(
-        command="uv",
-        args=[
-            "run",
-            "--script",
-            str(Path(__file__).resolve().with_name("rowseed_mcp.py")),
-            "--app",
-            os.environ["ROWSEED_TEST_MCP"],
-        ],
-        env=dict(os.environ),
-    )
+    config = json.loads(os.environ["ROWSEED_TEST_CONFIG"])
+    assert config["args"][-2:] == ["--app", os.environ["ROWSEED_TEST_MCP"]]
+    assert Path(config["args"][2]).read_bytes() == Path(__file__).with_name("rowseed_mcp.py").read_bytes()
+    server = StdioServerParameters(**config, env=dict(os.environ))
     with tempfile.TemporaryDirectory() as tmp:
         async with stdio_client(server) as (read, write), ClientSession(read, write) as client:
             await exercise(client, Path(tmp))

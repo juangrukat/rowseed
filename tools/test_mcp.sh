@@ -6,5 +6,6 @@ binary="${2:?Supply the Rowseed executable or .app bundle}"
 cache="$(uv cache dir)"
 temp="$(mktemp -d /tmp/rowseed-mcp-XXXXXXXX)"
 trap 'rm -rf "$temp"' EXIT
-HOME="$temp" TMPDIR="$temp" QT_QPA_PLATFORM=offscreen UV_CACHE_DIR="$cache" \
+mkdir "$temp/codex"
+CODEX_HOME="$temp/codex" HOME="$temp" TMPDIR="$temp" QT_QPA_PLATFORM=offscreen UV_CACHE_DIR="$cache" \
     ROWSEED_TEST_MCP="$binary" "$gui" testMcp

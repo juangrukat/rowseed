@@ -7,6 +7,8 @@
 //-----------------------------------------------------------------------------
 
 #include "preferencesdialog.h"
+#include "mcpsetuppage.h"
+#include "../components/recordreferences.h"
 #include "ui_preferencesdialog.h"
 #include "../components/settingsmanager.h"
 #include "../components/databasemanager.h"
@@ -40,6 +42,55 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
     m_databasePathChanged(false)
 {
     ui->setupUi(this);
+    resize(750, 560);
+    ui->stackedWidget->addWidget(new McpSetupPage(QCoreApplication::applicationFilePath(), this));
+    ui->listWidget->addItem(new QListWidgetItem(QIcon(":/images/icons/rowseed.png"), tr("AI & MCP")));
+
+    auto *links = new QWidget(this);
+    ui->stackedWidget->addWidget(links);
+    ui->listWidget->addItem(new QListWidgetItem(QIcon(":/images/icons/rowseed.png"), tr("References")));
+    auto *layout = new QVBoxLayout(links);
+    auto *intro = new QLabel(tr("<b>Record references</b><br><br>"
+        "Use Edit → Copy Record References, or ask your assistant to compare records by title, for example "
+        "<i>flowers db red rose 1; tree db oak; animal db dog</i>.<br><br>"
+        "<b>Additional databases</b><br>"
+        "Link another Rowseed data.db file to allow connected MCP clients to look up its records by name "
+        "or reference. Linked records are read-only in this lookup. Unlinking keeps the file."), links);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto *files = new QListWidget(links);
+    files->addItems(RecordReferences::databases());
+    layout->addWidget(files);
+    auto *buttons = new QHBoxLayout;
+    layout->addLayout(buttons);
+    auto *add = new QPushButton(tr("Link database…"), links);
+    auto *remove = new QPushButton(tr("Unlink"), links);
+    add->setAutoDefault(false);
+    remove->setAutoDefault(false);
+    remove->setEnabled(false);
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+    connect(files, &QListWidget::currentRowChanged, this, [remove](int row) { remove->setEnabled(row >= 0); });
+    connect(add, &QPushButton::clicked, this, [this, files] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Link Rowseed database"), {},
+                                                       tr("Rowseed databases (*.db *.sqlite *.sqlite3)"));
+        if (path.isEmpty())
+            return;
+        if (!RecordReferences::linkDatabase(path)) {
+            QMessageBox::warning(this, tr("Cannot link database"),
+                                 tr("Choose a readable Rowseed database other than the current or already linked files."));
+            return;
+        }
+        files->clear();
+        files->addItems(RecordReferences::databases());
+    });
+    connect(remove, &QPushButton::clicked, this, [files] {
+        if (files->currentItem()) {
+            RecordReferences::unlinkDatabase(files->currentItem()->text());
+            delete files->takeItem(files->currentRow());
+        }
+    });
 
     //init
     ui->listWidget->setCurrentRow(0);

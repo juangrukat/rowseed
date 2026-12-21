@@ -57,6 +57,8 @@
 #include "../utils/collectionfieldcleaner.h"
 
 #include <QApplication>
+#include <QClipboard>
+#include "../components/recordreferences.h"
 #include <QtWidgets/QFileDialog>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
@@ -1988,6 +1990,39 @@ void MainWindow::createMenu()
     m_editMenu->addAction(m_undoAction);
     m_editMenu->addAction(m_redoAction);
     m_editMenu->addSeparator();
+    auto *references = m_editMenu->addAction(tr("Copy Record References"));
+    references->setObjectName("copyRecordReferences");
+    references->setShortcut(QKeySequence("Ctrl+Shift+C"));
+    references->setStatusTip(tr("Copy selected records as exact references for an AI assistant"));
+    connect(references, &QAction::triggered, this, [this] {
+        if (!m_currentModel || !m_tableView->selectionModel())
+            return;
+        auto *selection = m_tableView->selectionModel();
+        QSet<int> rows;
+        if (m_currentViewMode != FormViewMode) {
+            for (const auto &index : selection->selectedIndexes())
+                rows.insert(index.row());
+        }
+        if (rows.isEmpty() && selection->currentIndex().isValid())
+            rows.insert(selection->currentIndex().row());
+        if (rows.isEmpty() || rows.size() > 50) {
+            statusBar()->showMessage(tr("Select 1 to 50 saved records first."), 5000);
+            return;
+        }
+        auto ordered = rows.values();
+        std::sort(ordered.begin(), ordered.end());
+        QList<int> ids;
+        for (int row : ordered)
+            ids << m_currentModel->index(row, 0).data().toInt();
+        setFocus();
+        const auto lines = RecordReferences::copy(m_metadataEngine->getCurrentCollectionId(), ids);
+        if (lines.isEmpty()) {
+            statusBar()->showMessage(tr("Could not copy the selection. Save the records and try again."), 5000);
+            return;
+        }
+        QApplication::clipboard()->setText(lines.join('\n'));
+        statusBar()->showMessage(tr("Copied %1 record reference(s). Paste into your AI chat.").arg(lines.size()), 5000);
+    });
     m_editMenu->addAction(m_selectAllAction);
     m_editMenu->addSeparator();
     m_editMenu->addAction(m_lockFormViewAction);

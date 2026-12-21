@@ -6,8 +6,10 @@
 #include "../../utils/csvreader.h"
 #include <QCalendarWidget>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QProcess>
 #include <QTabBar>
+#include <QStackedWidget>
 #include <QTextCodec>
 #include <QTimer>
 #include <QTreeWidget>
@@ -42,6 +44,9 @@
 #include "../../widgets/importdialog.h"
 #include "../../widgets/mainwindow.h"
 #include "../../widgets/preferencesdialog.h"
+#include "../../widgets/mcpsetuppage.h"
+#include <QClipboard>
+#include <QVBoxLayout>
 #include "../../widgets/templatedialog.h"
 
 #include "../../widgets/viewtoolbarwidget.h"
@@ -465,6 +470,14 @@ void GuiSmokeTest::testDialogsConstructAndDestroy()
     }
     {
         PreferencesDialog d;
+        auto *categories = d.findChild<QListWidget *>("listWidget");
+        QVERIFY(categories);
+        const auto items = categories->findItems("MCP", Qt::MatchContains);
+        QCOMPARE(items.size(), 1);
+        categories->setCurrentItem(items.first());
+        auto *page = d.findChild<QStackedWidget *>("stackedWidget")->currentWidget();
+        QVERIFY(page->findChild<QPushButton *>("prepareMcp"));
+        QVERIFY(!page->findChild<QPushButton *>("copyMcp")->isEnabled());
         QCoreApplication::processEvents();
     }
     {
@@ -765,7 +778,66 @@ void GuiSmokeTest::testMcp()
     QVERIFY(server.isListening());
     connect(&server, &WorkspaceSocket::workspaceChanged, &window, &MainWindow::refreshWorkspace);
     connect(&server, &WorkspaceSocket::preparingWrite, &window, [&window] { window.setFocus(); });
+    QDialog dialog;
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *setup = new McpSetupPage(qEnvironmentVariable("ROWSEED_TEST_MCP"), &dialog);
+    layout->addWidget(setup);
+    dialog.setModal(true);
+    dialog.show();
+    auto *prepare = setup->findChild<QPushButton *>("prepareMcp");
+    auto *copy = setup->findChild<QPushButton *>("copyMcp");
+    auto *client = setup->findChild<QComboBox *>("mcpClient");
+    auto *preview = setup->findChild<QPlainTextEdit *>("mcpConfig");
+    QVERIFY(prepare && copy && client && preview);
+    prepare->click();
+    QTRY_VERIFY_WITH_TIMEOUT(prepare->isEnabled(), 125000);
+    QVERIFY2(copy->isEnabled(), qPrintable(setup->findChild<QLabel *>("mcpStatus")->text()));
+    QVERIFY(preview->toPlainText().startsWith("codex mcp add rowseed -- "));
+    auto *add = setup->findChild<QPushButton *>("addToCodex");
+    QVERIFY(add);
+    if (add->isVisible()) {
+        const auto dir = QDir::homePath() + "/codex";
+        QCOMPARE(qEnvironmentVariable("CODEX_HOME"), dir);
+        QFile file(dir + "/config.toml");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("# Keep my other settings\n");
+        file.close();
+        add->click();
+        QTRY_VERIFY_WITH_TIMEOUT(prepare->isEnabled(), 35000);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        auto contents = file.readAll();
+        QVERIFY(contents.contains("[mcp_servers.rowseed]"));
+        QVERIFY(contents.contains("Keep my other settings"));
+        file.close();
+        add->click();
+        QTRY_VERIFY_WITH_TIMEOUT(prepare->isEnabled(), 35000);
+        QVERIFY(setup->findChild<QLabel *>("mcpStatus")->text().contains("already exists"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), contents);
+    }
+    client->setCurrentIndex(1);
+    QVERIFY(preview->toPlainText().startsWith("[mcp_servers.rowseed]"));
+    client->setCurrentIndex(2);
+    copy->click();
+    QCOMPARE(QApplication::clipboard()->text(), preview->toPlainText());
+    const auto config = QJsonDocument::fromJson(preview->toPlainText().toUtf8()).object();
+    const auto entry = config.value("mcpServers").toObject().value("rowseed").toObject();
+    QVERIFY(!entry.isEmpty());
+    auto binary = qEnvironmentVariable("ROWSEED_TEST_MCP");
+    if (binary.endsWith(".app"))
+        binary += "/Contents/MacOS/Rowseed";
+    QProcess blocked;
+    blocked.start(binary, QStringList{"--workspace-request"});
+    QVERIFY(blocked.waitForStarted());
+    blocked.write(R"({"version":1,"method":"list_collections","params":{}})");
+    blocked.closeWriteChannel();
+    QTRY_COMPARE_WITH_TIMEOUT(blocked.state(), QProcess::NotRunning, 20000);
+    QVERIFY(blocked.readAllStandardOutput().contains("workspace_busy"));
+    dialog.close();
     QProcess process;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("ROWSEED_TEST_CONFIG", QString::fromUtf8(QJsonDocument(entry).toJson(QJsonDocument::Compact)));
+    process.setProcessEnvironment(env);
     process.setProcessChannelMode(QProcess::ForwardedChannels);
     process.start("uv", {"run", "--script", QFINDTESTDATA("../../tools/test_mcp.py")});
     QVERIFY(process.waitForStarted());
@@ -904,6 +976,23 @@ void GuiSmokeTest::testLibrary()
         model->select();
         QVERIFY(model->setData(model->index(model->realRowCount()-1, 1), name));
         QVERIFY(model->submitAll());
+    }
+    auto *copyRefs = window.findChild<QAction *>("copyRecordReferences");
+    QVERIFY(copyRefs);
+    QVERIFY(QMetaObject::invokeMethod(&window, "tableViewModeTriggered"));
+    auto *table = window.findChild<TableView *>();
+    QVERIFY(table && table->selectionModel());
+    table->selectionModel()->select(QItemSelection(model->index(0, 1), model->index(1, 2)),
+                                    QItemSelectionModel::ClearAndSelect);
+    copyRefs->trigger();
+    const auto copied = QApplication::clipboard()->text();
+    QCOMPARE(copied.count("rowseed://"), 2);
+    const auto lookedUp = WorkspaceApi::execute({{"version", 1}, {"method", "resolve_records"},
+            {"params", QJsonObject{{"references", copied}}}}).body.value("result").toObject().value("results").toArray();
+    QCOMPARE(lookedUp.size(), 2);
+    for (int row = 0; row < 2; ++row) {
+        QCOMPARE(lookedUp.at(row).toObject().value("status").toString(), QString("resolved"));
+        QCOMPARE(lookedUp.at(row).toObject().value("record_id").toInt(), model->index(row, 0).data().toInt());
     }
     auto *toolbar = window.findChild<ViewToolBarWidget *>();
     toolbar->setSearchText("50%");

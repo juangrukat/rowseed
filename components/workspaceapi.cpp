@@ -1,4 +1,6 @@
 #include "workspaceapi.h"
+#include "recordreferences.h"
+#include <QRegularExpression>
 #include "collectiontemplates.h"
 #include "organizer.h"
 #include "../utils/formulaevaluator.h"
@@ -1184,6 +1186,7 @@ Reply getRecord(QSqlDatabase db, const Collection &collection, int id)
     auto record = readRecord(collection, q);
     QJsonObject attachments;
     auto &meta = MetadataEngine::getInstance();
+    const QString filesDir = FileManager().getFilesDirectory();
     for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it) {
         const auto type = meta.getFieldType(it.value(), collection.id);
         if (type != Field::FilesType && type != Field::ImageType)
@@ -1192,8 +1195,13 @@ Reply getRecord(QSqlDatabase db, const Collection &collection, int id)
         for (const auto &key : q.value(it.value()).toString().split(',', Qt::SkipEmptyParts)) {
             QString name, stored, original;
             QDateTime added;
-            if (key.toInt() > 0 && meta.getContentFile(key.toInt(), name, stored, added, original))
-                files.append(QJsonObject{{"id", key.toInt()}, {"name", name}, {"added", added.toString(Qt::ISODate)}});
+            if (key.toInt() > 0 && meta.getContentFile(key.toInt(), name, stored, added, original)) {
+                QJsonObject item{{"id", key.toInt()}, {"name", name}, {"added", added.toString(Qt::ISODate)}};
+                if (!stored.isEmpty() && !stored.contains('/') && !stored.contains('\\')
+                        && stored != "." && stored != "..")
+                    item.insert("path", QDir::cleanPath(filesDir + stored));
+                files.append(item);
+            }
         }
         attachments.insert(QString::number(it.key()), files);
     }
@@ -1267,6 +1275,17 @@ WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
 
     if (method == "list_templates" || method == "create_from_template")
         return templates(args, method == "create_from_template", db);
+    if (method == "resolve_records") {
+        const auto input = args.value("references").toString();
+        const auto parts = input.split(QRegularExpression("[;\\r\\n]+"), Qt::SkipEmptyParts);
+        QStringList refs;
+        for (const auto &part : parts)
+            if (!part.trimmed().isEmpty())
+                refs << part.trimmed();
+        if (refs.isEmpty() || refs.size() > 50 || input.size() > 32768)
+            return error("invalid_input", "Provide 1 to 50 references separated by semicolons or newlines.");
+        return result(RecordReferences::resolve(refs));
+    }
     if (method == "search_workspace")
         return searchWorkspace(args);
     if (method == "list_libraries") {
