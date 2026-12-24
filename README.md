@@ -172,6 +172,15 @@ The [MCP import guide](tools/README.md#import-a-file) covers CSV, TSV, Excel (.x
 
 The [MCP server](tools/rowseed_mcp.py) and local JSON API work with the workspace open in Rowseed. They can read, edit and delete records, change forms, attach files and execute SQL. Connect only trusted clients. The local socket stays on your machine. An external AI client may send information to its provider.
 
+### Readable SQL views & DuckDB access
+
+Rowseed automatically maintains human-readable SQLite views inside `data.db` on startup and whenever collections or fields change:
+
+- `v_<slug>` — one view per collection with readable `snake_case` column names and single-select choice fields decoded to labels.
+- `rowseed_collections`, `rowseed_fields`, and `rowseed_schema_docs` — self-describing catalog and usage docs views stored directly in `data.db`.
+
+MCP clients can discover and query these views with `describe_schema`, `query_view`, `list_collections` (`view_name`), and `describe_collection`. For direct read-only CLI queries without opening the desktop app, use `duckdb -readonly data.db -list` with `SET sqlite_all_varchar=true;` (see [Agent Data Access Guide](docs/agent-data-access.md)).
+
 [Configure an MCP client](tools/README.md) with Python 3.10+ and `uv`, or try this read-only request with the macOS build running.
 
 ```sh

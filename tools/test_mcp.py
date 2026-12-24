@@ -164,6 +164,25 @@ async def exercise(client, folder):
     )
     await call("delete_record", collection_id=cid, record_id=one["id"], revision=two["revision"])
     assert (await call("query_sql", sql="SELECT 1"))["rows"] == [[1]]
+    described = await call("describe_collection", collection_id=cid)
+    assert described["view_name"] == "v_warehouse"
+    schema_overview = await call("describe_schema", collection_id=cid)
+    assert any(c["view_name"] == "v_warehouse" for c in schema_overview["collections"])
+    assert any(f["column_name"] == "state" and f["choices"] for f in schema_overview["fields"])
+    assert any(d["topic"] == "duckdb" for d in schema_overview["docs"])
+    view_rows = await call(
+        "query_view",
+        view_name="v_warehouse",
+        columns=["sku", "state", "stock"],
+        where="sku = '001'",
+        order_by="_id ASC",
+        limit=10,
+    )
+    assert view_rows["count"] == 1
+    assert view_rows["rows"][0]["sku"] == "001"
+    assert view_rows["rows"][0]["state"] == "Done"
+    assert int(view_rows["rows"][0]["stock"]) == 10
+    await call("query_view", view_name="sqlite_master", failure="Unknown readable view")
     assert len((await call("list_records", collection_id=cid))["records"]) == 5
 
     assert len((await call("list_templates"))["templates"]) == 9

@@ -115,8 +115,8 @@ For one change across many records, use `bulk_update` with `record_ids` and a sh
 
 | Workflow | Tools |
 | --- | --- |
-| Discover and create | `list_templates`, `create_from_template`, `list_collections`, `describe_collection`, `create_collection` |
-| Find records | `resolve_records`, `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record`, `view_image` |
+| Discover and create | `list_templates`, `create_from_template`, `list_collections`, `describe_collection`, `describe_schema`, `create_collection` |
+| Find records | `resolve_records`, `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record`, `query_view`, `view_image` |
 | Inspect and preview changes | `inspect_import`, `import_records`, `batch_records`, `bulk_update` |
 | Edit individual records | `insert_record`, `update_record`, `delete_record`, `attach_files` |
 | Organize a Visual Library | `list_libraries`, `import_library_files`, `save_link`, `save_asset_from_url`, `save_web_clip`, `update_tags`, `search_by_color`, `find_duplicates` |
@@ -128,7 +128,7 @@ Single-record tools use field IDs as keys and stored choice indexes. Use the cur
 
 For a Visual Library, obtain the ID and `target` from `list_libraries`. Pass them as `collection_id` and `target` to import files or save links. Files are copied into the workspace. Use `get_record` to verify attachment names. Replacing attachments or deleting a record can retain unreferenced files in the workspace.
 
-`export_csv` writes stored values, including choice indexes and attachment IDs, to a new UTF-8 file. It does not export attachment contents. Treat CSV text as untrusted when opening it in a spreadsheet. Raw SQL bypasses the app’s validation, preview and revision checks.
+`export_csv` writes stored values, including choice indexes and attachment IDs, to a new UTF-8 file. It does not export attachment contents. Treat CSV text as untrusted when opening it in a spreadsheet. For read-only SQL queries, use `describe_schema` and `query_view` against the auto-synced human-readable `v_<slug>`, `rowseed_collections`, `rowseed_fields`, and `rowseed_schema_docs` views (see [Agent Data Access Guide](../docs/agent-data-access.md)). Raw `query_sql` bypasses the app’s validation, preview and revision checks.
 
 ## Local JSON interface
 
