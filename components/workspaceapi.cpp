@@ -8,6 +8,7 @@
 #include <QUrl>
 
 #include "databasemanager.h"
+#include "schemaviews.h"
 #include "filemanager.h"
 #include "metadataengine.h"
 #include "../models/standardmodel.h"
@@ -291,7 +292,10 @@ QJsonObject describe(const Collection &collection)
     }
     const auto target = revision(QJsonArray{DatabaseManager::getInstance().getDatabasePath(),
                                              collection.table, collection.id, collection.name, fields});
-    return {{"id", collection.id}, {"name", collection.name}, {"fields", fields}, {"target", target},
+    const QString viewName = SchemaViews::collectionViewNames(DatabaseManager::getInstance().getDatabase())
+                                 .value(collection.id);
+    return {{"id", collection.id}, {"name", collection.name}, {"view_name", viewName},
+            {"fields", fields}, {"target", target},
             {"form", QJsonObject{{"version", 1}, {"placements", placements},
                                   {"revision", revision(placements)}}}};
 }
@@ -534,6 +538,7 @@ Reply renameCollection(const QSqlDatabase &db, const Collection &collection, con
     query.addBindValue(collection.id);
     if (!query.exec())
         return error("storage_error", "Could not rename the collection.");
+    SchemaViews::sync(db);
     return result(describe(readCollection(db, collection.id)), collection.id, true);
 }
 
@@ -550,6 +555,7 @@ Reply deleteCollection(const Collection &collection)
             query.numRowsAffected() != 1 || !transaction.commit())
         return error("storage_error", "Could not delete the collection.");
     auto &meta = MetadataEngine::getInstance();
+    SchemaViews::sync(db);
     if (meta.getCurrentCollectionId() == collection.id)
         meta.setCurrentCollectionId(meta.getAllCollections().value(0).toInt());
     return result({{"deleted_collection_id", collection.id}}, 0, true);
@@ -1529,9 +1535,13 @@ WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
         QSqlQuery query(db);
         if (!query.exec("SELECT _id, name FROM collections WHERE type=1 ORDER BY c_order, _id"))
             return error("storage_error", "Could not read the collections.");
+        const auto viewNames = SchemaViews::collectionViewNames(db);
         QJsonArray items;
-        while (query.next())
-            items.append(QJsonObject{{"id", query.value(0).toInt()}, {"name", query.value(1).toString()}});
+        while (query.next()) {
+            const int cid = query.value(0).toInt();
+            items.append(QJsonObject{{"id", cid}, {"name", query.value(1).toString()},
+                                     {"view_name", viewNames.value(cid)}});
+        }
         return result({{"collections", items}});
     }
     if (method == "create_collection")

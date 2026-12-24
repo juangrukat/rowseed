@@ -8,6 +8,7 @@
 
 #include <QStandardPaths>
 #include "databasemanager.h"
+#include "schemaviews.h"
 #include "../utils/definitionholder.h"
 #include "../components/settingsmanager.h"
 #include "filemanager.h"
@@ -224,6 +225,8 @@ void DatabaseManager::openDatabase()
         closeDatabase();
         return;
     }
+
+    SchemaViews::sync(database);
 }
 
 void DatabaseManager::closeDatabase()

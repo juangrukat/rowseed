@@ -235,5 +235,5 @@ HEADERS += $$PWD/../../components/collectiontemplates.h
 SOURCES += $$PWD/../../widgets/mcpsetuppage.cpp $$PWD/../../widgets/browsercapturepage.cpp
 HEADERS += $$PWD/../../widgets/mcpsetuppage.h $$PWD/../../widgets/browsercapturepage.h
 
-SOURCES += $$PWD/../../components/recordreferences.cpp
-HEADERS += $$PWD/../../components/recordreferences.h
+SOURCES += $$PWD/../../components/recordreferences.cpp $$PWD/../../components/schemaviews.cpp
+HEADERS += $$PWD/../../components/recordreferences.h $$PWD/../../components/schemaviews.h

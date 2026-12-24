@@ -261,5 +261,5 @@ HEADERS += components/collectiontemplates.h
 SOURCES += widgets/mcpsetuppage.cpp widgets/browsercapturepage.cpp
 HEADERS += widgets/mcpsetuppage.h widgets/browsercapturepage.h
 
-SOURCES += components/recordreferences.cpp
-HEADERS += components/recordreferences.h
+SOURCES += components/recordreferences.cpp components/schemaviews.cpp
+HEADERS += components/recordreferences.h components/schemaviews.h

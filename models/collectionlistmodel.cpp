@@ -10,6 +10,7 @@
 #include "../components/collectionpreferences.h"
 #include "../widgets/workspaceicons.h"
 #include "../components/databasemanager.h"
+#include "../components/schemaviews.h"
 
 #include <QtSql/QSqlRecord>
 #include <QtGui/QIcon>
@@ -49,7 +50,10 @@ bool CollectionListModel::setData(const QModelIndex &index,
     if (value.toString().trimmed().isEmpty())
         return false;
 
-    return QSqlTableModel::setData(index, value, role);
+    const bool ok = QSqlTableModel::setData(index, value, role);
+    if (ok && index.column() == 1)
+        SchemaViews::sync(DatabaseManager::getInstance().getDatabase());
+    return ok;
 }
 
 void CollectionListModel::addCollection(const int collectionOrder, const QString &name)

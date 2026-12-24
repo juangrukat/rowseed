@@ -12,6 +12,7 @@
 #include "../../components/collectionpreferences.h"
 #include "../../components/workspaceapi.h"
 #include "../../components/recordreferences.h"
+#include "../../components/schemaviews.h"
 #include "../../models/standardmodel.h"
 #include <QJsonArray>
 #include "../testworkspace.h"
@@ -32,6 +33,7 @@ private Q_SLOTS:
     void testCollectionAutomation();
     void testBatchAutomation();
     void testRecordReferences();
+    void testAgentSchemaViews();
     void testLegacyWorkspaceBackupRoundTrip();
 
 private:
@@ -488,6 +490,89 @@ void DatabaseManagerTest::testLegacyWorkspaceBackupRoundTrip()
     QVERIFY(query.exec("SELECT sqlite_version()"));
     QVERIFY(query.next());
     qInfo() << "QSQLITE runtime:" << query.value(0).toString();
+}
+
+void DatabaseManagerTest::testAgentSchemaViews()
+{
+    QCOMPARE(SchemaViews::slugify("Movie & TV Watchlist"), QString("movie_tv_watchlist"));
+    QCOMPARE(SchemaViews::slugify("Synopsis & Notes"), QString("synopsis_notes"));
+    QCOMPARE(SchemaViews::slugify("Cafés & Thé"), QString("cafes_the"));
+    QCOMPARE(SchemaViews::slugify("   ", "collection_9"), QString("collection_9"));
+
+    auto db = DatabaseManager::getInstance().getDatabase();
+    QVERIFY(SchemaViews::sync(db));
+
+    QSqlQuery query(db);
+    // Built-in catalog & docs views exist and are queryable
+    QVERIFY(query.exec("SELECT collection_id, name, view_name, field_count FROM rowseed_collections ORDER BY collection_id"));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toInt(), 1);
+    QCOMPARE(query.value(1).toString(), QString("Medicinal Plants"));
+    QCOMPARE(query.value(2).toString(), QString("v_medicinal_plants"));
+    QVERIFY(query.value(3).toInt() >= 6);
+
+    QVERIFY(query.exec("SELECT COUNT(*) FROM rowseed_schema_docs"));
+    QVERIFY(query.next());
+    QVERIFY(query.value(0).toInt() >= 5);
+
+    // Human-readable view decodes single-select choice labels (Recommended dosage: 10 ml, 30 ml, 50 ml)
+    QVERIFY(query.exec("SELECT name, recommended_dosage FROM v_medicinal_plants WHERE _id = 1"));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toString(), QString("Symphytum officinale"));
+    QCOMPARE(query.value(1).toString(), QString("30 ml"));
+
+    // Create a collection with special chars, single-select & multi-select choices, then rename and delete
+    auto &metadata = MetadataEngine::getInstance();
+    const QVector<MetadataEngine::FieldDefinition> fields = {
+        {"Title & Name", MetadataEngine::TextType, "", "", "", {}},
+        {"Status", MetadataEngine::ComboboxType, "items:To Watch,Watching,Watched;", "", "", {}},
+        {"Tags", MetadataEngine::ComboboxType, "items:Sci-Fi,Drama,Comedy;multiSelect:1;", "", "", {}},
+        {"2026 Score", MetadataEngine::NumericType, "", "", "", {}}
+    };
+    const int cid = metadata.createCollection("Movie & TV Watchlist", fields);
+    QVERIFY(cid > 0);
+
+    const QString rawTable = metadata.getTableName(cid);
+    QVERIFY(query.exec(QString("INSERT INTO \"%1\" (\"1\", \"2\", \"3\", \"4\") VALUES ('Dune', 2, '0,1', 9.5)").arg(rawTable)));
+
+    QVERIFY(query.exec("SELECT title_name, status, tags, f_2026_score FROM v_movie_tv_watchlist"));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toString(), QString("Dune"));
+    QCOMPARE(query.value(1).toString(), QString("Watched"));
+    QCOMPARE(query.value(2).toString(), QString("0,1"));
+    QCOMPARE(query.value(3).toDouble(), 9.5);
+
+    // Verify rowseed_fields exposes choice mappings
+    QVERIFY(query.exec(QString("SELECT column_name, field_type, choices FROM rowseed_fields WHERE collection_id=%1 ORDER BY column_index").arg(cid)));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toString(), QString("title_name"));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toString(), QString("status"));
+    QCOMPARE(query.value(1).toString(), QString("choice"));
+    QCOMPARE(query.value(2).toString(), QString("0=To Watch, 1=Watching, 2=Watched"));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toString(), QString("tags"));
+    QCOMPARE(query.value(1).toString(), QString("multi_choice"));
+
+    // Rename collection via WorkspaceApi and verify old view is dropped and new view exists
+    const auto renamed = WorkspaceApi::execute(QJsonObject{
+        {"version", 1}, {"method", "rename_collection"},
+        {"params", QJsonObject{{"collection_id", cid}, {"name", "Watch Queue"}}}
+    });
+    QCOMPARE(renamed.body.value("result").toObject().value("view_name").toString(), QString("v_watch_queue"));
+    QVERIFY(query.exec("SELECT title_name, status FROM v_watch_queue"));
+    QVERIFY(query.next());
+    QCOMPARE(query.value(0).toString(), QString("Dune"));
+    QCOMPARE(query.value(1).toString(), QString("Watched"));
+    QVERIFY(!query.exec("SELECT * FROM v_movie_tv_watchlist"));
+
+    // Delete collection via WorkspaceApi and verify view is cleaned up
+    const auto deleted = WorkspaceApi::execute(QJsonObject{
+        {"version", 1}, {"method", "delete_collection"},
+        {"params", QJsonObject{{"collection_id", cid}}}
+    });
+    QCOMPARE(deleted.body.value("result").toObject().value("deleted_collection_id").toInt(), cid);
+    QVERIFY(!query.exec("SELECT * FROM v_watch_queue"));
 }
 
 QTEST_MAIN(DatabaseManagerTest)

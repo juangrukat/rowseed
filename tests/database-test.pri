@@ -28,5 +28,5 @@ SOURCES += $$PWD/../components/collectiontemplates.cpp
 HEADERS += $$PWD/../components/collectiontemplates.h
 SOURCES += $$PWD/../components/organizer.cpp
 
-SOURCES += $$PWD/../components/recordreferences.cpp
-HEADERS += $$PWD/../components/recordreferences.h
+SOURCES += $$PWD/../components/recordreferences.cpp $$PWD/../components/schemaviews.cpp
+HEADERS += $$PWD/../components/recordreferences.h $$PWD/../components/schemaviews.h

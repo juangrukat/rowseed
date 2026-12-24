@@ -10,6 +10,7 @@
 #include "metadataengine.h"
 #include "collectionpreferences.h"
 #include "databasemanager.h"
+#include "schemaviews.h"
 #include "alarmmanager.h"
 #include "filemanager.h"
 #include "../models/standardmodel.h"
@@ -194,6 +195,7 @@ void MetadataEngine::setFieldName(const int column, const QString &name,
 
     //update name cache
     updateFieldNameCache();
+    SchemaViews::sync(DatabaseManager::getInstance().getDatabase());
 }
 
 int MetadataEngine::getFieldCount(int collectionId) const
@@ -373,6 +375,8 @@ void MetadataEngine::setFieldProperties(FieldProperty propertyType,
     query.bindValue(":property", propertyString);
     query.bindValue(":column_id", columnKey);
     query.exec();
+    if (propertyType == DisplayProperty || propertyType == EditProperty)
+        SchemaViews::sync(DatabaseManager::getInstance().getDatabase());
 }
 
 QAbstractItemModel* MetadataEngine::createModel(CollectionType type,
@@ -403,8 +407,10 @@ int MetadataEngine::createNewCollection()
     if (!db.transaction())
         return 0;
     const QString table = "c" + QUuid::createUuid().toString(QUuid::Id128);
-    if (initializeTables(db, id, table) && db.commit())
+    if (initializeTables(db, id, table) && db.commit()) {
+        SchemaViews::sync(db);
         return id;
+    }
     db.rollback();
     return 0;
 }
@@ -435,8 +441,10 @@ int MetadataEngine::createCollection(const QString &name, const QVector<FieldDef
             return 0;
         }
     }
-    if (db.commit())
+    if (db.commit()) {
+        SchemaViews::sync(db);
         return id;
+    }
     db.rollback();
     return 0;
 }
@@ -483,6 +491,7 @@ void MetadataEngine::deleteCollection(int collectionId)
 
     //commit transaction
     db.commit();
+    SchemaViews::sync(db);
 }
 
 int MetadataEngine::duplicateCollection(int collectionId, bool copyMetadataOnly)
@@ -690,6 +699,7 @@ int MetadataEngine::duplicateCollection(int collectionId, bool copyMetadataOnly)
 
     //commit transaction
     db.commit();
+    SchemaViews::sync(db);
 
     return id;
 }
@@ -723,6 +733,7 @@ int MetadataEngine::createField(int collectionId, const FieldDefinition &definit
         db.rollback();
         return 0;
     }
+    SchemaViews::sync(db);
     updateFieldNameCache();
     if (collectionId == m_currentCollectionId)
         emit currentCollectionChanged();
@@ -815,6 +826,7 @@ void MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
 
     //commit transaction
     db.commit();
+    SchemaViews::sync(db);
 
     //update cached metadata
     updateFieldNameCache();
@@ -936,6 +948,7 @@ bool MetadataEngine::deleteField(const int fieldId, int collectionId)
     //commit transaction
     if (!db.commit())
         return fail();
+    SchemaViews::sync(db);
 
     //update cached metadata
     updateFieldNameCache();
