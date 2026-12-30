@@ -53,6 +53,14 @@ bool CollectionPreferences::save(int collection, const QString &category, const 
     auto db = DatabaseManager::getInstance().getDatabase();
     if (!db.transaction())
         return false;
+    if (saveInTransaction(collection,category,name,value) && db.commit()) return true;
+    db.rollback();
+    return false;
+}
+
+bool CollectionPreferences::saveInTransaction(int collection, const QString &category, const QString &name, const QJsonObject &value)
+{
+    auto db = DatabaseManager::getInstance().getDatabase();
     const auto table = tableFor(db, collection);
     const auto key = prefix(category) + name;
     QSqlQuery query(db);
@@ -62,10 +70,8 @@ bool CollectionPreferences::save(int collection, const QString &category, const 
         query.prepare(QString("INSERT INTO %1 (key, value) VALUES (?, ?)").arg(table));
         query.addBindValue(key);
         query.addBindValue(QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact)));
-        if (query.exec() && db.commit())
-            return true;
+        return query.exec();
     }
-    db.rollback();
     return false;
 }
 

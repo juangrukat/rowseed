@@ -56,7 +56,38 @@ Pass up to 50 semicolon-separated or newline-separated items to `resolve_records
 - Use **Edit → Copy Record References** to disambiguate titles, including those with semicolons. The copied text includes the collection, title and a `rowseed://` identifier. The identifier depends on the file location, collection, record ID, field names and stored values. A changed record can return `stale`. Moving or unlinking the file can break a reference. These references identify a snapshot and do not grant access.
 - Results include named fields with stored values. Ask for clarification on `ambiguous`, `not_found`, `invalid`, `unavailable` or `stale`. Up to ten candidates are shown per ambiguous item. Never use linked IDs for edits. Only use active-workspace tools after checking `active_workspace` and reading the current revision.
 - **Preferences → References** controls which additional files the lookup can read from this workspace. Linking gives connected assistants access to matching records in that file. Unlinking leaves the database intact. If a linked file is unavailable, restore it or unlink it before retrying a name lookup.
-- If your assistant still shows 31 tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `resolve_records` among the 32 tools.
+- If your assistant lacks the new tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `apply_spec` and `commit_preview` among the 44 tools in Rowseed 2.8.0.
+
+## Create a collection in two calls
+
+Use Rowseed 2.8.0 and its bundled MCP server for these four tools. In the desktop app, repeat **Preferences → AI & MCP → Set up and test** after upgrading.
+
+First call `apply_spec`. This example previews a research library, its form, a saved view and one record.
+
+```json
+{
+  "name": "Papers",
+  "fields": [
+    {"name": "Title", "type": "text", "required": true, "placement": {"x": 0, "y": 0, "width": 2}},
+    {"name": "Status", "type": "choice", "choices": ["Read", "Unread"]},
+    {"name": "Year", "type": "number", "strict": true}
+  ],
+  "views": [
+    {"name": "Unread", "mode": "cards", "sort": "Title", "rules": [{"field": "Status", "value": "Unread"}]}
+  ],
+  "rows": [{"Title": "Example paper", "Year": 2026, "Status": "Unread"}]
+}
+```
+
+Review the layout, view names and insert count. Then call `commit_preview` with `{"preview_token":"<returned token>"}`. Preview runs the writes and rolls back. Commit repeats validation and saves all changes in a single transaction. An existing collection with the same name blocks creation. To seed from a file, replace `rows` with an absolute `import_path` and optional header `mapping`. Inspect the file first. Seed up to 1,000 records within the 1 MiB request limit. For larger imports, create the collection first and import in batches.
+
+Use `link_collection_id` with an existing collection name or ID. A lookup in a new form can refer to its link by name in `lookup_link_field_id` and a destination field by name in `lookup_target_column`. Linked record values still use record IDs. Attach files separately.
+
+Use `save_view` with `collection_id` and a `view` object like the one above. A view accepts `table`, `cards` or `form` mode, sort order, card width, and either plain query text or rules with AND/OR matching. Set `replace: true` to overwrite a view. Use `delete_view` with `collection_id` and `name` to remove only the view.
+
+### Preview lifetime
+
+Rowseed holds up to ten plans in desktop memory for ten minutes. A commit attempt consumes the token. Closing the app discards previews. A token commits the data captured at preview time, even if a source file has since changed. Preview again to include source edits. The desktop rechecks the target workspace, schema and affected batch record revisions. If a request times out, verify the result before starting another preview.
 
 ## Import a file
 
@@ -75,8 +106,8 @@ Pass up to 50 semicolon-separated or newline-separated items to `resolve_records
 }
 ```
 
-4. Review the proposed insert and update counts, field names, and up to five changes. To save, repeat the same call with the returned `preview_token`. Preview executes the same writes inside a transaction and rolls them back. Apply rechecks the target, mapped data and affected record revisions before committing.
-5. Use the returned `record_ids` with `get_record` or `list_records` to verify the changes. If a conflict occurs, preview again. If a connection times out, read back the affected records before retrying.
+4. Review the proposed insert and update counts, field names, and up to five changes. To save, pass the returned `preview_token` to `commit_preview`. Older clients may repeat the original request with its token. Preview executes the same writes inside a transaction and rolls them back. Apply rechecks the target, mapped data and affected record revisions before committing.
+5. Pass `verbose: true` to include `record_ids` and use them with `get_record` or `list_records` to verify the changes. If a conflict occurs, preview again. If a connection times out, read back the affected records before retrying.
 
 ### Matching and validation
 
@@ -96,7 +127,7 @@ Input limits are 16 MiB, 100,000 records, 500 columns and 500,000 cells. Expande
 
 ## Edit records
 
-`batch_records` accepts different changes in one collection. Read the current revisions with `get_record` first. An omitted field stays unchanged and explicit null clears an optional value. Review the preview and repeat with its token.
+`batch_records` accepts different changes in one collection. Read the current revisions with `get_record` first. An omitted field stays unchanged and explicit null clears an optional value. Review the preview and call `commit_preview` with its token.
 
 ```json
 {
@@ -115,6 +146,7 @@ For one change across many records, use `bulk_update` with `record_ids` and a sh
 
 | Workflow | Tools |
 | --- | --- |
+| Plan and organize | `apply_spec`, `commit_preview`, `save_view`, `delete_view` |
 | Discover and create | `list_templates`, `create_from_template`, `list_collections`, `describe_collection`, `describe_schema`, `create_collection` |
 | Find records | `resolve_records`, `search_workspace`, `search_records`, `list_saved_views`, `list_records`, `get_record`, `query_view`, `view_image` |
 | Inspect and preview changes | `inspect_import`, `import_records`, `batch_records`, `bulk_update` |
@@ -124,13 +156,15 @@ For one change across many records, use `bulk_update` with `record_ids` and a sh
 | Arrange forms | `get_form`, `preview_form`, `apply_form` |
 | Export and advanced access | `export_csv`, `query_sql` |
 
-Single-record tools use field IDs as keys and stored choice indexes. Use the current revision for edits, attachment changes and deletes. These tools write immediately. Form placements use zero-based coordinates and require one placement per field. Existing pick lists with selections can be extended without reassigning stored indexes.
+Use a unique collection name or ID in `collection_id`. Single-record writes accept field names and choice labels or numeric field IDs and zero-based indexes. Numeric keys refer to stable field IDs. Named writes return the record ID and revision by default. Set `verbose: true` to include values. Existing ID-only writes retain their full replies. In `describe_collection`, `sql_column` is the readable view column and `column_index` identifies the physical column. Use the current revision for edits, attachment changes and deletes. These tools write immediately. Form placements use zero-based coordinates and require one placement per field. Existing pick lists with selections can be extended without reassigning stored indexes.
 
 For a Visual Library, obtain the ID and `target` from `list_libraries`. Pass them as `collection_id` and `target` to import files or save links. Files are copied into the workspace. Use `get_record` to verify attachment names. Replacing attachments or deleting a record can retain unreferenced files in the workspace.
 
 `export_csv` writes stored values, including choice indexes and attachment IDs, to a new UTF-8 file. It does not export attachment contents. Treat CSV text as untrusted when opening it in a spreadsheet. For read-only SQL queries, use `describe_schema` and `query_view` against the auto-synced human-readable `v_<slug>`, `rowseed_collections`, `rowseed_fields`, and `rowseed_schema_docs` views (see [Agent Data Access Guide](../docs/agent-data-access.md)). Raw `query_sql` bypasses the app’s validation, preview and revision checks.
 
 ## Local JSON interface
+
+On macOS and Linux the MCP server contacts the local socket directly. Windows and clients unable to connect directly use the command-line bridge. A request already sent over the socket is never retried automatically. While Preferences is open you can browse collections, templates and libraries, inspect schemas and forms, query readable views, search and resolve references. Close Preferences for raw SQL or writes. Other modal dialogs block workspace access.
 
 Send one compact JSON request on stdin and close the pipe. The executable prints one result or error object. File parsing and name mapping happen in the Python server. The underlying desktop batch methods are `preview_batch` and `apply_batch` and expect field IDs.
 
@@ -147,4 +181,4 @@ After building the app and running `make test BUILD_DIR=build/qt6`, run the foll
 tools/test_mcp.sh build/qt6/tests/GuiSmoke/tst_guismoketest "$PWD/build/qt6/macos/Rowseed.app"
 ```
 
-The runner creates a temporary home, workspace and socket. A real MCP client discovers and invokes every tool through the Python server and desktop command-line bridge. The standalone integration check is skipped in normal Qt test runs.
+The runner creates a temporary home, workspace and socket. A real MCP client discovers and invokes every tool through the Python server and desktop socket. Set `ROWSEED_FORCE_CLI=1` to exercise the fallback or `ROWSEED_REQUIRE_DIRECT=1` to require the Unix socket on supported platforms. The standalone integration check is skipped in normal Qt test runs.

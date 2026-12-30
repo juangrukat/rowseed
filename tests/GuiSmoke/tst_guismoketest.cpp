@@ -103,6 +103,7 @@ private slots:
     void testAllTemplatesInMainWindow();
     void testFormulaAndCascadeEdgeCases();
     void testFilteredSummary();
+    void testLargeDelete();
     void testMcp();
     void testCsv();
     void testExplore();
@@ -774,6 +775,61 @@ void GuiSmokeTest::testSavedViewFields()
     QCOMPARE(StandardModel::searchFilter(cid, R"(smart:{"rules":[{"col":1,"op":"empty"},{"col":5,"op":"eq","val":"x"}]})"), QString("0"));
 }
 
+void GuiSmokeTest::testLargeDelete()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    (void)DatabaseManager::getInstance();
+    MainWindow window;
+    window.show();
+    auto &meta = MetadataEngine::getInstance();
+    int cid = meta.createCollection("Large",{{"Title",MetadataEngine::TextType,{},{},{},{}}});
+    QVERIFY(cid);
+    QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+    const auto table = meta.getTableName(cid);
+    QVERIFY(q.exec("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2641) INSERT INTO "
+                   + table + " SELECT i,'Paper '||i FROM n"));
+    meta.setCurrentCollectionId(cid);
+    QCoreApplication::processEvents();
+    QVERIFY(MainWindow::getCurrentModel()->canFetchMore({}));
+    auto *model = MainWindow::getCurrentModel();
+    const auto loaded = model->rowCount();
+    QSignalSpy finishing(&meta, &MetadataEngine::finishingReadsForSchemaChange);
+    QJsonObject spec{{"name","Draft"},{"fields",QJsonArray{QJsonObject{{"name","Title"},{"type","text"}}}}};
+    const auto preview = WorkspaceApi::execute({{"version",1},{"method","preview_spec"},{"params",spec}});
+    QVERIFY2(preview.body.contains("result"),QJsonDocument(preview.body).toJson().constData());
+    QCOMPARE(finishing.count(),0);
+    QCOMPARE(MainWindow::getCurrentModel(),model);
+    QCOMPARE(meta.getCurrentCollectionId(),cid);
+    QCOMPARE(model->rowCount(),loaded);
+    QVERIFY(model->canFetchMore({}));
+    for (const auto &invalid : {QJsonObject{{"mode",-1}}, QJsonObject{{"mode",3}},
+                                QJsonObject{{"cardWidth",139}}, QJsonObject{{"cardWidth",481}}}) {
+        auto view = invalid;
+        view.insert("query","");
+        const QJsonObject params{{"collection_id",cid},{"name","Bad"},{"view",view}};
+        const auto reply = WorkspaceApi::execute({{"version",1},{"method","save_view"},{"params",params}});
+        QCOMPARE(reply.body.value("error").toObject().value("code").toString(),"invalid_view");
+    }
+    auto remove = [cid] {
+        return WorkspaceApi::execute({{"method","delete_collection"},{"version",1},
+            {"params",QJsonObject{{"collection_id",cid}}}});
+    };
+    QVERIFY(q.exec(QString("CREATE TEMP TRIGGER block_delete BEFORE DELETE ON collections WHEN OLD._id=%1 "
+                           "BEGIN SELECT RAISE(ABORT,'test rollback'); END").arg(cid)));
+    QVERIFY(remove().body.contains("error"));
+    QVERIFY(q.exec("SELECT COUNT(*) FROM "+table) && q.next());
+    QCOMPARE(q.value(0).toInt(),2641);
+    QVERIFY(q.exec("SELECT COUNT(*) FROM "+table+"_metadata") && q.next());
+    QVERIFY(q.value(0).toInt()>0);
+    QVERIFY(q.exec("DROP TRIGGER block_delete"));
+    auto reply = remove();
+    QVERIFY2(reply.body.contains("result"),QJsonDocument(reply.body).toJson().constData());
+    QVERIFY(!q.exec("SELECT * FROM "+table));
+    QVERIFY(!q.exec("SELECT * FROM "+table+"_metadata"));
+    QVERIFY(meta.getCurrentCollectionId()!=cid);
+}
+
 void GuiSmokeTest::testMcp()
 {
     if (qEnvironmentVariableIsEmpty("ROWSEED_TEST_MCP"))
@@ -844,15 +900,27 @@ void GuiSmokeTest::testMcp()
     QTRY_COMPARE_WITH_TIMEOUT(blocked.state(), QProcess::NotRunning, 20000);
     QVERIFY(blocked.readAllStandardOutput().contains("workspace_busy"));
     dialog.close();
-    QProcess process;
-    auto env = QProcessEnvironment::systemEnvironment();
-    env.insert("ROWSEED_TEST_CONFIG", QString::fromUtf8(QJsonDocument(entry).toJson(QJsonDocument::Compact)));
-    process.setProcessEnvironment(env);
-    process.setProcessChannelMode(QProcess::ForwardedChannels);
-    process.start("uv", {"run", "--script", QFINDTESTDATA("../../tools/test_mcp.py")});
-    QVERIFY(process.waitForStarted());
-    QTRY_COMPARE_WITH_TIMEOUT(process.state(), QProcess::NotRunning, 120000);
-    QCOMPARE(process.exitCode(), 0);
+    PreferencesDialog preferences;
+    preferences.setModal(true);
+    preferences.show();
+    for (bool modal : {true, false}) {
+        if (!modal) preferences.close();
+        QProcess process;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("ROWSEED_TEST_CONFIG", QString::fromUtf8(QJsonDocument(entry).toJson(QJsonDocument::Compact)));
+        if (modal) env.insert("ROWSEED_TEST_PREFERENCES","1");
+        process.setProcessEnvironment(env);
+        process.setProcessChannelMode(QProcess::ForwardedChannels);
+        process.start("uv", {"run", "--script", QFINDTESTDATA("../../tools/test_mcp.py")});
+        QVERIFY(process.waitForStarted());
+        // Use a live event loop so polling sleeps do not dominate local socket timings.
+        QEventLoop loop;
+        connect(&process,&QProcess::finished,&loop,&QEventLoop::quit);
+        QTimer::singleShot(120000,&loop,&QEventLoop::quit);
+        if (process.state()!=QProcess::NotRunning) loop.exec();
+        QCOMPARE(process.state(),QProcess::NotRunning);
+        QCOMPARE(process.exitCode(), 0);
+    }
     window.close();
 }
 

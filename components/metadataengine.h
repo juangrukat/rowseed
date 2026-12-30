@@ -84,9 +84,11 @@ public:
         QString edit;
         QString trigger;
         QRect layout;
+        int lookupLinkColumn = 0;
     };
 
     int createCollection(const QString &name, const QVector<FieldDefinition> &fields);
+    int createCollectionInTransaction(const QString &name, const QVector<FieldDefinition> &fields);
     int createField(int collectionId, const FieldDefinition &definition);
     int stableFieldId(int collectionId, int column) const;
 
@@ -398,6 +400,7 @@ public:
     int getNewCollectionOrderCount();
 
 signals:
+    void finishingReadsForSchemaChange();
     /**
      * This signal is emitted whenever the currently active collection
      * changes. This signal is caught by MainWindow which creates the

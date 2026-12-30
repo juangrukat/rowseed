@@ -34,6 +34,8 @@ QString sqlIdent(const QString &name)
     return QLatin1Char('"') + clean + QLatin1Char('"');
 }
 
+} // namespace
+
 QString resolveFieldTypeName(int rawType, const QString &displayProps, const QString &editProps)
 {
     const auto type = static_cast<MetadataEngine::FieldType>(rawType);
@@ -97,6 +99,8 @@ QString resolveFieldTypeName(int rawType, const QString &displayProps, const QSt
     }
     return QStringLiteral("unknown");
 }
+
+namespace {
 
 struct FieldSpec {
     int columnIndex = 0;

@@ -33,6 +33,14 @@ StandardModel::StandardModel(MetadataEngine *meta, int collectionId, QObject *pa
     QSqlTableModel(parent, DatabaseManager::getInstance().getDatabase()),
     m_metadataEngine(meta), m_collectionId(collectionId)
 {
+    // SQLite cannot drop a table with a partially consumed statement on this connection.
+    connect(meta,&MetadataEngine::finishingReadsForSchemaChange,this,[this] {
+        while (canFetchMore({})) {
+            const int before = rowCount();
+            fetchMore({});
+            if (rowCount() == before) break;
+        }
+    });
     //save data to db immediately after change
     setEditStrategy(QSqlTableModel::OnFieldChange);
 }

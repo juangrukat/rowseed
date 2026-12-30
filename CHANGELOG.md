@@ -1,5 +1,12 @@
 CHANGELOG
 
+Version 2.8.0
+=============
+
+- Fixed numeric field descriptions and collection deletion with partially loaded tables.
+- Added name-based MCP operations, persistent saved views, compact one-use batch commits and transactional collection previews with optional seed data.
+- Added direct Unix socket communication and single-request readable view queries. Kept the CLI fallback and existing ID-based writes.
+
 Version 2.7.2
 =============
 

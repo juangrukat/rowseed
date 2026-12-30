@@ -1,3 +1,5 @@
+#include <QWidget>
+#include <QUuid>
 #include "workspacesocket.h"
 #include "workspaceapi.h"
 
@@ -60,6 +62,11 @@ QJsonObject exchange(const QByteArray &request)
 WorkspaceSocket::WorkspaceSocket(QObject *parent)
     : QLocalServer(parent)
 {
+    auto *expiry = new QTimer(this);
+    connect(expiry,&QTimer::timeout,this,[this] {
+        while (!previews.isEmpty() && previews.first().expires.hasExpired()) previews.removeFirst();
+    });
+    expiry->start(30000);
     setSocketOptions(QLocalServer::UserAccessOption);
     if (!listen(socketName())) {
         QLocalSocket probe;
@@ -91,14 +98,19 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                            request.object().value("method").toString() == "ping") {
                     // Preferences can check connectivity without accessing the workspace.
                     reply.body = {{"result", QJsonObject{{"app", "Rowseed"}}}};
-                } else if (QApplication::activeModalWidget()) {
+                } else if (auto *modal = QApplication::activeModalWidget(); modal &&
+                           !(modal->inherits("PreferencesDialog") &&
+                             QStringList{"list_collections","describe_collection","get_record","get_form",
+                                         "list_records","search_records","list_saved_views","query_view",
+                                         "search_workspace","resolve_records","list_templates","list_libraries"}
+                                 .contains(request.object().value("method").toString()))) {
                     reply.body = {{"error", QJsonObject{{"code", "workspace_busy"},
                                                         {"message", "Close the open Rowseed dialog and try again."}}}};
                 } else {
                     const auto object = request.object();
                     const auto method = object.value("method").toString();
                     static const QStringList writeMethods = {
-                        "create_collection", "rename_collection", "delete_collection",
+                        "commit_preview", "save_view", "delete_view", "create_collection", "rename_collection", "delete_collection",
                         "add_field", "modify_field", "delete_field",
                         "apply_form", "insert_record", "update_record", "delete_record",
                         "attach_files", "query_sql", "save_link", "apply_batch",
@@ -106,7 +118,7 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                     };
                     if (writeMethods.contains(method))
                         emit preparingWrite();
-                    reply = WorkspaceApi::execute(object);
+                    reply = dispatch(object);
                 }
                 if (reply.changedCollection || reply.collectionListChanged)
                     emit workspaceChanged(reply.changedCollection, reply.collectionListChanged);
@@ -115,6 +127,53 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
             });
         }
     });
+}
+
+WorkspaceApi::Reply WorkspaceSocket::dispatch(QJsonObject request)
+{
+    const QString method = request.value("method").toString();
+    auto args = request.value("params").toObject();
+    if (request.value("version").toInt()!=1 || !request.value("params").isObject())
+        return WorkspaceApi::execute(request);
+    const auto token = args.value("preview_token").toString();
+    while (!previews.isEmpty() && previews.first().expires.hasExpired()) previews.removeFirst();
+    if (method=="commit_preview" || (method=="apply_batch" && token.startsWith("plan-"))) {
+        for (int i=0; i<previews.size(); ++i) {
+            if (previews.at(i).token!=token) continue;
+            auto staged = previews.at(i).request;
+            if (method=="apply_batch") {
+                auto original = staged.value("params").toObject();
+                original.remove("preview_token");
+                args.remove("preview_token");
+                if (staged.value("method")!="apply_batch" || args!=original) break;
+            }
+            previews.removeAt(i); // A lost reply must never cause a second insert.
+            auto reply = WorkspaceApi::execute(staged);
+            if (method=="commit_preview" && !args.value("verbose").toBool() && reply.body.contains("result")) {
+                auto summary = reply.body.value("result").toObject();
+                summary.remove("record_ids");
+                reply.body.insert("result",summary);
+            }
+            return reply;
+        }
+        return {{{"error",QJsonObject{{"code","conflict"},{"message","Preview expired, changed or used. Check records before previewing again."}}}}};
+    }
+    if (method=="apply_spec") return {transportError("Use preview_spec and commit_preview.")};
+    auto reply = WorkspaceApi::execute(request);
+    if ((method=="preview_batch" || method=="preview_spec") && reply.body.contains("result")) {
+        const bool batch = method=="preview_batch";
+        auto summary = reply.body.value("result").toObject();
+        const auto key = batch ? "preview_token" : "target";
+        args.insert(key,summary.take(key));
+        request.insert("method",batch ? "apply_batch" : "apply_spec");
+        request.insert("params",args);
+        const QString handle = "plan-"+QUuid::createUuid().toString(QUuid::Id128);
+        if (previews.size()>=10) previews.removeFirst();
+        previews.append(Preview{handle,request,QDeadlineTimer(600000)});
+        summary.insert("preview_token",handle);
+        reply.body.insert("result",summary);
+    }
+    return reply;
 }
 
 int WorkspaceSocket::sendRequest()

@@ -421,32 +421,49 @@ int MetadataEngine::createCollection(const QString &name, const QVector<FieldDef
     if (!db.transaction())
         return 0;
 
-    QSqlQuery query(db);
-    query.prepare("INSERT INTO collections (name, c_order) "
-                  "SELECT ?, COALESCE(MAX(c_order), 0) + 1 FROM collections");
-    query.addBindValue(name);
-    if (!query.exec()) {
-        db.rollback();
-        return 0;
-    }
-    const int id = query.lastInsertId().toInt();
-    const QString table = "c" + QUuid::createUuid().toString(QUuid::Id128);
-    if (!id || !initializeTables(db, id, table)) {
-        db.rollback();
-        return 0;
-    }
-    for (int i = 0; i < fields.size(); ++i) {
-        if (!appendField(db, table, i + 1, fields.at(i))) {
-            db.rollback();
-            return 0;
-        }
-    }
-    if (db.commit()) {
+    const int id = createCollectionInTransaction(name,fields);
+    if (id && db.commit()) {
         SchemaViews::sync(db);
         return id;
     }
     db.rollback();
     return 0;
+}
+
+int MetadataEngine::createCollectionInTransaction(const QString &name, const QVector<FieldDefinition> &fields)
+{
+    auto db = DatabaseManager::getInstance().getDatabase();
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO collections (name, c_order) "
+                  "SELECT ?, COALESCE(MAX(c_order), 0) + 1 FROM collections");
+    query.addBindValue(name);
+    if (!query.exec()) {
+        return 0;
+    }
+    const int id = query.lastInsertId().toInt();
+    const QString table = "c" + QUuid::createUuid().toString(QUuid::Id128);
+    if (!id || !initializeTables(db, id, table)) {
+        return 0;
+    }
+    for (int i = 0; i < fields.size(); ++i) {
+        if (!appendField(db, table, i + 1, fields.at(i))) {
+            return 0;
+        }
+    }
+    // Resolve links only after SQLite has assigned all stable field IDs.
+    for (int i = 0; i < fields.size(); ++i) {
+        const int col = fields.at(i).lookupLinkColumn;
+        if (!col) continue;
+        const int stable = stableFieldId(id,col);
+        if (!stable) return 0;
+        QString display = fields.at(i).display;
+        display.replace("lookupLinkField:0;",QString("lookupLinkField:%1;").arg(stable));
+        query.prepare(QString("UPDATE %1_metadata SET value=? WHERE key=?").arg(table));
+        query.addBindValue(display);
+        query.addBindValue(QString("col%1_display").arg(i+1));
+        if (!query.exec() || query.numRowsAffected()!=1) return 0;
+    }
+    return id;
 }
 
 bool MetadataEngine::initializeTables(const QSqlDatabase &db, int collectionId, const QString &table)

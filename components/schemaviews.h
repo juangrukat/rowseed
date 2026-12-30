@@ -7,6 +7,7 @@
 class QSqlDatabase;
 
 namespace SchemaViews {
+QString resolveFieldTypeName(int rawType, const QString &displayProps, const QString &editProps);
 
 /**
  * Convert an arbitrary collection or field display name into a deterministic,

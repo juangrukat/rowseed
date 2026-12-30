@@ -6,11 +6,11 @@
 
 import asyncio
 import base64
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 import tempfile
 import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
@@ -37,6 +37,17 @@ async def exercise(client, folder):
         tools
     )
     print(f"Discovered {len(tools)} MCP tools", flush=True)
+    if os.getenv("ROWSEED_TEST_PREFERENCES"):
+        for tool in ("list_collections", "list_templates", "list_libraries", "describe_schema"):
+            await call(tool)
+        await call("query_view", view_name="rowseed_fields")
+        await call("search_workspace", query="Paper")
+        await call("resolve_records", references="Papers db Test")
+        await call("query_sql", sql="SELECT 1", failure="workspace_busy")
+        await call("delete_collection", collection_id=1, failure="workspace_busy")
+        await call("insert_record", collection_id=1, values={"1": "Test"}, failure="workspace_busy")
+        print("Preferences read and write checks passed", flush=True)
+        return
     fields = [
         {"name": "SKU", "type": "text", "required": True},
         {"name": "Stock", "type": "number", "strict": True},
@@ -46,6 +57,8 @@ async def exercise(client, folder):
         {"name": "Due", "type": "date"},
     ]
     schema = await call("create_collection", name="Inventory", fields=fields)
+    assert [f["type"] for f in schema["fields"]] == [f["type"] for f in fields]
+    assert schema["fields"][1]["sql_column"] == "stock"
     cid = schema["id"]
     keys = {f["name"]: str(f["id"]) for f in schema["fields"]}
     csv = folder / "orders.csv"
@@ -473,6 +486,234 @@ async def exercise(client, folder):
         srv.shutdown()
         srv.server_close()
 
+    view = {
+        "name": "Unread",
+        "mode": "cards",
+        "sort": "Title",
+        "rules": [{"field": "Status", "value": "Unread"}],
+    }
+    papers = {
+        "name": "Papers",
+        "fields": [
+            {
+                "name": "Title",
+                "type": "text",
+                "required": True,
+                "placement": {"x": 0, "y": 0, "width": 2},
+            },
+            {"name": "Status", "type": "choice", "choices": ["Read", "Unread"]},
+            {"name": "Year", "type": "number", "strict": True},
+        ],
+        "views": [view],
+    }
+    await call(
+        "apply_spec",
+        **papers,
+        rows=[{"Title": "A"}, {"Year": 2025}],
+        failure="invalid_row",
+    )
+    assert not any(
+        c["name"] == "Papers" for c in (await call("list_collections"))["collections"]
+    )
+    plan = await call(
+        "apply_spec", **papers, rows=[{"Title": "A", "Status": "Unread", "Year": 2020}]
+    )
+    assert plan["inserts"] == 1 and not plan["applied"]
+    assert plan["form"]["placements"][0]["field"] == "Title"
+    await call("describe_collection", collection_id="Papers", failure="Unknown")
+    token = plan["preview_token"]
+    done = await call("commit_preview", preview_token=token)
+    assert done["applied"] and done["inserts"] == 1
+    await call("commit_preview", preview_token=token, failure="conflict")
+    await call("apply_spec", **papers, failure="conflict")
+    assert (
+        len(
+            (await call("list_records", collection_id="Papers", view="Unread"))[
+                "records"
+            ]
+        )
+        == 1
+    )
+    record = await call(
+        "insert_record", collection_id="Papers", values={"Title": "B", "Status": "Read"}
+    )
+    assert "values" not in record and record["revision"]
+    changed = await call(
+        "update_record",
+        collection_id="Papers",
+        record_id=record["id"],
+        values={"Status": "Unread"},
+        verbose=True,
+    )
+    assert "values" in changed
+    assert (
+        len(
+            (await call("list_records", collection_id="Papers", view="Unread"))[
+                "records"
+            ]
+        )
+        == 2
+    )
+    await call("save_view", collection_id="Papers", view=view, failure="conflict")
+    await call(
+        "save_view", collection_id="Papers", view=dict(view, mode="table"), replace=True
+    )
+    await call("delete_view", collection_id="Papers", name="Unread")
+    assert not (await call("list_saved_views", collection_id="Papers"))["views"]
+    stale = await call(
+        "batch_records",
+        collection_id="Papers",
+        rows=[{"record_id": record["id"], "values": {"Title": "D"}}],
+    )
+    await call(
+        "update_record",
+        collection_id="Papers",
+        record_id=record["id"],
+        values={"Title": "C"},
+    )
+    await call(
+        "commit_preview", preview_token=stale["preview_token"], failure="conflict"
+    )
+    evicted = await call(
+        "batch_records", collection_id="Papers", rows=[{"values": {"Title": "expired"}}]
+    )
+    for i in range(10):
+        await call(
+            "batch_records",
+            collection_id="Papers",
+            rows=[{"values": {"Title": str(i)}}],
+        )
+    await call(
+        "commit_preview", preview_token=evicted["preview_token"], failure="conflict"
+    )
+    for n in [1000, 1000, 639]:
+        plan = await call(
+            "batch_records",
+            collection_id="Papers",
+            rows=[{"values": {"Title": f"Paper {i}"}} for i in range(n)],
+        )
+        done = await call("commit_preview", preview_token=plan["preview_token"])
+        assert done["inserts"] == n and "record_ids" not in done
+        assert len(json.dumps({"preview_token": plan["preview_token"]})) < 100
+        await call(
+            "commit_preview", preview_token=plan["preview_token"], failure="conflict"
+        )
+    assert (
+        len(
+            (await call("list_records", collection_id="Papers", offset=2640))["records"]
+        )
+        == 1
+    )
+    import statistics
+    import time
+
+    for tool, kwargs in [
+        ("list_collections", {}),
+        ("query_view", {"view_name": "v_papers", "columns": ["title"], "limit": 5}),
+    ]:
+        timings = []
+        for _ in range(15):
+            start = time.perf_counter()
+            await call(tool, **kwargs)
+            timings.append((time.perf_counter() - start) * 1000)
+        print(f"{tool} median {statistics.median(timings):.2f} ms", flush=True)
+    from unittest.mock import patch
+
+    import rowseed_mcp
+
+    for method, args in [("insert_record", {}), ("update_record", {"record_id": 1, "revision": "v1"})]:
+        with patch.object(rowseed_mcp, "_exchange", return_value={"result": {"id": 1}}) as exchange:
+            getattr(rowseed_mcp, method)(collection_id=2, values={"3": "2026", "4": "Title"}, **args)
+            exchange.assert_called_once()
+            assert json.loads(exchange.call_args.args[0])["method"] == method
+
+    years = await call("create_collection", name="Years", fields=[
+        {"name": "Year", "type": "choice", "choices": ["2025", "2026"]},
+        {"name": "Title", "type": "text"},
+        {"name": "Tags", "type": "choice", "choices": ["A", "B"], "multi_select": True},
+        {"name": "Topic", "type": "cascade", "choices": [{"label": "Books", "children": [{"label": "Art"}]}]},
+    ])
+    year, title, tags, topic = (str(f["id"]) for f in years["fields"])
+    inserts, updates = [], []
+    for i in range(15):
+        start = time.perf_counter()
+        row = await call("insert_record", collection_id=years["id"], values={year: "2026", title: str(i)})
+        inserts.append((time.perf_counter() - start) * 1000)
+        assert str(row["values"][year]) == "1", row
+        start = time.perf_counter()
+        edited = await call("update_record", collection_id=years["id"], record_id=row["id"],
+                            revision=row["revision"], values={year: 0})
+        updates.append((time.perf_counter() - start) * 1000)
+        assert str(edited["values"][year]) == "0"
+    print(f"ID insert/update medians {statistics.median(inserts):.2f}/{statistics.median(updates):.2f} ms", flush=True)
+    selected = await call("insert_record", collection_id=years["id"],
+                          values={tags: "B, a, B", topic: "Books > Art"})
+    assert selected["values"][tags] == "1,0"
+    assert selected["values"][topic] == years["fields"][3]["choices"][0]["children"][0]["id"]
+    named = await call("insert_record", collection_id="Years", values={"Year": "2026"}, verbose=True)
+    assert str(named["values"][year]) == "1"
+    await call("insert_record", collection_id=years["id"], values={year: "2027"}, failure="invalid_value")
+    await call("delete_collection", collection_id=years["id"])
+    seed = folder / "reading.csv"
+    seed.write_text("Paper,Category\n1,Books > Science\n")
+    related = [
+        {
+            "name": "Paper",
+            "type": "link",
+            "link_collection_id": "Papers",
+            "link_display_column": "Title",
+        },
+        {
+            "name": "Paper Title",
+            "type": "lookup",
+            "lookup_link_field_id": "Paper",
+            "lookup_target_column": "Title",
+        },
+        {
+            "name": "Category",
+            "type": "cascade",
+            "choices": [{"label": "Books", "children": [{"label": "Science"}]}],
+        },
+    ]
+    draft = await call(
+        "apply_spec",
+        name="Reading",
+        fields=related,
+        import_path=str(seed),
+        views=[
+            {
+                "name": "Science",
+                "rules": [{"field": "Category", "value": "Books > Science"}],
+            }
+        ],
+    )
+    await call("commit_preview", preview_token=draft["preview_token"])
+    reading = await call("list_records", collection_id="Reading", view="Science")
+    assert (
+        len(reading["records"]) == 1 and "A" in reading["records"][0]["values"].values()
+    ), reading
+    await call("delete_collection", collection_id="Reading")
+    kinds = ["text", "phone", "markdown", "location", "section", "calculation", "link", "duration", "date_range", "tags", "color", "barcode", "code", "secret", "uuid", "lookup", "rollup", "button", "subtable", "number", "currency", "percent", "autonumber", "date", "created", "modified", "checkbox", "choice", "cascade", "progress", "rating", "image", "signature", "files", "gallery", "audio", "video", "url", "email"]
+    extras = {
+        "choice": {"choices": ["A", "B"]},
+        "link": {"link_collection_id": "Papers"},
+        "lookup": {"lookup_link_field_id": "link"},
+        "cascade": {"choices": [{"label": "Alpha"}]},
+        "rollup": {"rollup_collection_id": "Papers", "rollup_link_column": "Year"},
+    }
+    all_types = await call(
+        "create_collection",
+        name="Field types",
+        fields=[{"type": kind, "name": kind, **extras.get(kind, {})} for kind in kinds],
+    )
+    assert [f["type"] for f in all_types["fields"]] == kinds
+    print(f"Verified {len(kinds)} field types", flush=True)
+    await call("delete_collection", collection_id="Field types")
+    await call("delete_collection", collection_id="Papers")
+    for _ in range(2):
+        await call("create_collection", name="Twin",fields=[{"name":"Label","type":"text"}])
+    await call("delete_collection",collection_id="Twin",failure="ambiguous")
+    assert len([c for c in (await call("list_collections"))["collections"] if c["name"]=="Twin"])==2
     assert tools == invoked, tools - invoked
     print(f"MCP integration passed for all {len(tools)} tools", flush=True)
 
