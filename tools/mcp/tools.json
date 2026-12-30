@@ -1,0 +1,3347 @@
+[
+  {
+    "name": "list_templates",
+    "description": "List built-in desktop templates and what each organizes.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_from_template",
+    "description": "Create a collection from an exact list_templates name, including Visual Library.",
+    "inputSchema": {
+      "properties": {
+        "template": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        }
+      },
+      "required": [
+        "template"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_workspace",
+    "description": "Find literal text, tags, choices or filenames across collections. Use get_record for details.",
+    "inputSchema": {
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "resolve_records",
+    "description": "Read up to 50 references separated by semicolons or newlines, preserving order.\n\nAccepts copied rowseed:// references or 'Collection db Exact Title' (case insensitive).\nAlso accepts 'Database/Collection db Title' for databases linked in Preferences.\nReturn named fields for unique matches. Ask the user to clarify ambiguous, stale or missing\nreferences. Linked records (active_workspace=false) are read-only. Never pass their IDs to\nactive workspace tools. For active edits, get_record first to confirm the current revision.\n",
+    "inputSchema": {
+      "properties": {
+        "references": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "references"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_record",
+    "description": "Read a record by ID including field values, attachment names and local paths, and current revision.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_id": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "view_image",
+    "description": "Return an attached image (PNG, JPEG, GIF, or WebP, up to 10 MiB) from a record directly as MCP image content.\n\nOmit attachment_id when the record has a single image attachment; pass attachment_id from get_record otherwise.\n",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_id": {
+          "type": "integer"
+        },
+        "attachment_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Attachment Id"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_libraries",
+    "description": "Return Visual Library IDs and target tokens for import_library_files and save_link.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "import_library_files",
+    "description": "Copy local files to a Visual Library, one new card per path. Use target from list_libraries.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "target": {
+          "type": "string"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "collection_id",
+        "target",
+        "paths"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_link",
+    "description": "Save an HTTP(S) bookmark to a Visual Library using its list_libraries target token.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "target": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "tags": {
+          "default": "",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection_id",
+        "target",
+        "title",
+        "url"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_asset_from_url",
+    "description": "Download a remote image or file by URL, extract dimensions and dominant colors, and save it to a collection.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "url": {
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "type": "string"
+        },
+        "source_url": {
+          "default": "",
+          "type": "string"
+        },
+        "tags": {
+          "default": "",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "type": "string"
+        },
+        "field_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field Id"
+        }
+      },
+      "required": [
+        "collection_id",
+        "url"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_web_clip",
+    "description": "Save a web page clip (title, URL, markdown excerpt, tags, and optional image attachment) to any collection.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "excerpt": {
+          "default": "",
+          "type": "string"
+        },
+        "tags": {
+          "default": "",
+          "type": "string"
+        },
+        "image_url": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection_id",
+        "title",
+        "url"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_tags",
+    "description": "Add or remove comma-separated tags on one or more records without overwriting unrelated existing tags.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "add": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Add"
+        },
+        "remove": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remove"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "default": "Tags",
+          "title": "Field"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_ids"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_by_color",
+    "description": "Find records in a collection whose color/palette field matches a target hex color within RGB tolerance.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "hex_color": {
+          "type": "string"
+        },
+        "tolerance": {
+          "default": 65.0,
+          "type": "number"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "collection_id",
+        "hex_color"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "find_duplicates",
+    "description": "Find exact duplicate attached files (by SHA-256) in one collection or across the open workspace.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collection Id"
+        }
+      },
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "inspect_import",
+    "description": "Inspect a local CSV, TSV, XLSX, JSON array or JSONL file without writing. Use absolute paths.\nReturns headers, count, suggested_fields for create_collection and up to 10 sample rows. Defaults to first worksheet. Paste formulas as values.\n",
+    "inputSchema": {
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sheet"
+        },
+        "delimiter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delimiter"
+        },
+        "encoding": {
+          "default": "utf-8-sig",
+          "type": "string"
+        },
+        "sample_size": {
+          "default": 5,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "import_records",
+    "description": "Preview a tabular import. Review, then call commit_preview with the token.\nMap source headers to destination field names or numeric IDs, or null to ignore. Other headers\nmatch by name. Blank cells leave existing fields alone by default. Set skip_blank=false to clear.\nInserts by default. Set match_field to a unique destination key for upserts, update_only to forbid\nnew rows. For large files explicitly set offset and limit (1–1000). Each batch is atomic.\n",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "path": {
+          "type": "string"
+        },
+        "mapping": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapping"
+        },
+        "match_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Match Field"
+        },
+        "update_only": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sheet"
+        },
+        "delimiter": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Delimiter"
+        },
+        "encoding": {
+          "default": "utf-8-sig",
+          "type": "string"
+        },
+        "skip_blank": {
+          "default": true,
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Limit"
+        },
+        "preview_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Token"
+        }
+      },
+      "required": [
+        "collection_id",
+        "path"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "batch_records",
+    "description": "Preview 1–1000 inserts or edits, then call commit_preview with the returned token.\nEach row has values keyed by field name or ID. For updates supply record_id and preferably revision.\nOmitted fields stay unchanged, null clears a value. Alternatively use match_field for key-based upserts.\nChoices accept labels or zero-based indexes. Dates use ISO format. Use update_only to prevent inserts.\n",
+    "inputSchema": {
+      "$defs": {
+        "RecordEdit": {
+          "additionalProperties": false,
+          "properties": {
+            "record_id": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Record Id"
+            },
+            "revision": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Revision"
+            },
+            "values": {
+              "additionalProperties": true,
+              "type": "object"
+            }
+          },
+          "required": [
+            "values"
+          ],
+          "type": "object"
+        }
+      },
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/RecordEdit"
+          },
+          "type": "array"
+        },
+        "match_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Match Field"
+        },
+        "update_only": {
+          "default": false,
+          "type": "boolean"
+        },
+        "preview_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Token"
+        }
+      },
+      "required": [
+        "collection_id",
+        "rows"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bulk_update",
+    "description": "Preview replacing the same fields on 1–1000 selected record IDs. Call commit_preview to save.\nValues replace entire fields, including Tags. Omitted fields stay unchanged. Use batch_records\nfor different values per record. Inspect the sample before committing.\n",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "preview_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Token"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_ids",
+        "values"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "save_view",
+    "description": "Create a persistent view with named fields and choice labels. Set replace to update an existing view.",
+    "inputSchema": {
+      "$defs": {
+        "SavedView": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "mode": {
+              "default": "table",
+              "enum": [
+                "table",
+                "cards",
+                "form"
+              ],
+              "type": "string"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/$defs/ViewRule"
+              },
+              "type": "array"
+            },
+            "match": {
+              "default": "AND",
+              "enum": [
+                "AND",
+                "OR"
+              ],
+              "type": "string"
+            },
+            "query": {
+              "default": "",
+              "type": "string"
+            },
+            "sort": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Sort"
+            },
+            "descending": {
+              "default": false,
+              "type": "boolean"
+            },
+            "card_width": {
+              "default": 232,
+              "maximum": 480,
+              "minimum": 140,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ViewRule": {
+          "properties": {
+            "field": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "title": "Field"
+            },
+            "op": {
+              "default": "eq",
+              "enum": [
+                "contains",
+                "not_contains",
+                "eq",
+                "neq",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "empty",
+                "not_empty"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Value"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "view": {
+          "$ref": "#/$defs/SavedView"
+        },
+        "replace": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "collection_id",
+        "view"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_view",
+    "description": "Remove one saved view without deleting its records.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection_id",
+        "name"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "commit_preview",
+    "description": "Commit a reviewed batch, import or collection plan once within ten minutes. Verbose includes batch IDs.",
+    "inputSchema": {
+      "properties": {
+        "preview_token": {
+          "type": "string"
+        },
+        "verbose": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "preview_token"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "apply_spec",
+    "description": "Preview one new collection with field placements, saved views and up to 1000 seed rows or a local import.\nExisting collections are never overwritten. Review and commit with commit_preview.",
+    "inputSchema": {
+      "$defs": {
+        "FieldDefinition": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text",
+                "phone",
+                "markdown",
+                "location",
+                "section",
+                "calculation",
+                "link",
+                "duration",
+                "date_range",
+                "tags",
+                "color",
+                "barcode",
+                "code",
+                "secret",
+                "uuid",
+                "lookup",
+                "rollup",
+                "button",
+                "subtable",
+                "number",
+                "currency",
+                "percent",
+                "autonumber",
+                "date",
+                "created",
+                "modified",
+                "checkbox",
+                "choice",
+                "cascade",
+                "progress",
+                "rating",
+                "image",
+                "signature",
+                "files",
+                "gallery",
+                "audio",
+                "video",
+                "url",
+                "email"
+              ],
+              "type": "string"
+            },
+            "strict": {
+              "default": false,
+              "type": "boolean"
+            },
+            "required": {
+              "default": false,
+              "type": "boolean"
+            },
+            "formula": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Formula"
+            },
+            "multi_select": {
+              "default": false,
+              "type": "boolean"
+            },
+            "link_collection_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Link Collection Id"
+            },
+            "link_display_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "default": 1,
+              "title": "Link Display Column"
+            },
+            "currency_symbol": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Currency Symbol"
+            },
+            "precision": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Precision"
+            },
+            "prefix": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Prefix"
+            },
+            "lookup_link_field_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lookup Link Field Id"
+            },
+            "lookup_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lookup Target Column"
+            },
+            "rollup_collection_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Collection Id"
+            },
+            "rollup_link_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Link Column"
+            },
+            "rollup_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Target Column"
+            },
+            "rollup_op": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "count",
+                    "sum",
+                    "avg",
+                    "min",
+                    "max",
+                    "join"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Op"
+            },
+            "button_label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Label"
+            },
+            "button_action": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open_url",
+                    "copy_ref",
+                    "stamp_date",
+                    "increment"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Action"
+            },
+            "button_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Target Column"
+            },
+            "subtable_columns": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subtable Columns"
+            },
+            "choices": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/NestedChoice"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Choices"
+            },
+            "placement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Placement"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "name",
+            "type"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "NestedChoice": {
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/NestedChoice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "Placement": {
+          "properties": {
+            "x": {
+              "description": "Zero-based grid column",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "y": {
+              "description": "Zero-based grid row",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "height": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "SavedView": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "mode": {
+              "default": "table",
+              "enum": [
+                "table",
+                "cards",
+                "form"
+              ],
+              "type": "string"
+            },
+            "rules": {
+              "items": {
+                "$ref": "#/$defs/ViewRule"
+              },
+              "type": "array"
+            },
+            "match": {
+              "default": "AND",
+              "enum": [
+                "AND",
+                "OR"
+              ],
+              "type": "string"
+            },
+            "query": {
+              "default": "",
+              "type": "string"
+            },
+            "sort": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Sort"
+            },
+            "descending": {
+              "default": false,
+              "type": "boolean"
+            },
+            "card_width": {
+              "default": 232,
+              "maximum": 480,
+              "minimum": 140,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "ViewRule": {
+          "properties": {
+            "field": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "title": "Field"
+            },
+            "op": {
+              "default": "eq",
+              "enum": [
+                "contains",
+                "not_contains",
+                "eq",
+                "neq",
+                "gt",
+                "gte",
+                "lt",
+                "lte",
+                "empty",
+                "not_empty"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Value"
+            }
+          },
+          "required": [
+            "field"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/FieldDefinition"
+          },
+          "type": "array"
+        },
+        "views": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/SavedView"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Views"
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rows"
+        },
+        "import_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Import Path"
+        },
+        "mapping": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mapping"
+        }
+      },
+      "required": [
+        "name",
+        "fields"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_saved_views",
+    "description": "List saved views for use with list_records(view=...).",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        }
+      },
+      "required": [
+        "collection_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_collections",
+    "description": "List collections in the open workspace, including each collection's human-readable SQL view_name (v_<slug>).",
+    "inputSchema": {
+      "properties": {},
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "describe_collection",
+    "description": "Get collection view_name, field IDs, field types, choices, validation rules, and the saved form layout.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        }
+      },
+      "required": [
+        "collection_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "describe_schema",
+    "description": "Read the auto-synced human-readable schema catalog (rowseed_collections, rowseed_fields, rowseed_schema_docs).\n\nReturns view_name (v_<slug>), readable column_name, stable field_id, field_type, decoded choice mappings,\nand built-in SQL/DuckDB usage docs. Pass collection_id to filter to one collection.\n",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collection Id"
+        }
+      },
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "query_view",
+    "description": "Run a read-only SELECT against an auto-synced human-readable view (v_<slug>, rowseed_collections,\nrowseed_fields, or rowseed_schema_docs).\n\nReturns rows as JSON objects keyed by readable column names, with single-select choices decoded to labels.\nDiscover valid view_name and column names with describe_schema or list_collections.\n",
+    "inputSchema": {
+      "properties": {
+        "view_name": {
+          "type": "string"
+        },
+        "columns": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Columns"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Where"
+        },
+        "order_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Order By"
+        },
+        "limit": {
+          "default": 100,
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "view_name"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_collection",
+    "description": "Create a collection with typed fields and an editable form. Omitted positions are arranged automatically.",
+    "inputSchema": {
+      "$defs": {
+        "FieldDefinition": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text",
+                "phone",
+                "markdown",
+                "location",
+                "section",
+                "calculation",
+                "link",
+                "duration",
+                "date_range",
+                "tags",
+                "color",
+                "barcode",
+                "code",
+                "secret",
+                "uuid",
+                "lookup",
+                "rollup",
+                "button",
+                "subtable",
+                "number",
+                "currency",
+                "percent",
+                "autonumber",
+                "date",
+                "created",
+                "modified",
+                "checkbox",
+                "choice",
+                "cascade",
+                "progress",
+                "rating",
+                "image",
+                "signature",
+                "files",
+                "gallery",
+                "audio",
+                "video",
+                "url",
+                "email"
+              ],
+              "type": "string"
+            },
+            "strict": {
+              "default": false,
+              "type": "boolean"
+            },
+            "required": {
+              "default": false,
+              "type": "boolean"
+            },
+            "formula": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Formula"
+            },
+            "multi_select": {
+              "default": false,
+              "type": "boolean"
+            },
+            "link_collection_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Link Collection Id"
+            },
+            "link_display_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "default": 1,
+              "title": "Link Display Column"
+            },
+            "currency_symbol": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Currency Symbol"
+            },
+            "precision": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Precision"
+            },
+            "prefix": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Prefix"
+            },
+            "lookup_link_field_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lookup Link Field Id"
+            },
+            "lookup_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lookup Target Column"
+            },
+            "rollup_collection_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Collection Id"
+            },
+            "rollup_link_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Link Column"
+            },
+            "rollup_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Target Column"
+            },
+            "rollup_op": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "count",
+                    "sum",
+                    "avg",
+                    "min",
+                    "max",
+                    "join"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Op"
+            },
+            "button_label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Label"
+            },
+            "button_action": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open_url",
+                    "copy_ref",
+                    "stamp_date",
+                    "increment"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Action"
+            },
+            "button_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Target Column"
+            },
+            "subtable_columns": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subtable Columns"
+            },
+            "choices": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/NestedChoice"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Choices"
+            },
+            "placement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Placement"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "name",
+            "type"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "NestedChoice": {
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/NestedChoice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "Placement": {
+          "properties": {
+            "x": {
+              "description": "Zero-based grid column",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "y": {
+              "description": "Zero-based grid row",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "height": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/FieldDefinition"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "fields"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "rename_collection",
+    "description": "Rename an existing collection.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection_id",
+        "name"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_collection",
+    "description": "Permanently delete a collection and its records.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        }
+      },
+      "required": [
+        "collection_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "add_field",
+    "description": "Add a typed field to an existing collection. Revision is optional.",
+    "inputSchema": {
+      "$defs": {
+        "FieldDefinition": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text",
+                "phone",
+                "markdown",
+                "location",
+                "section",
+                "calculation",
+                "link",
+                "duration",
+                "date_range",
+                "tags",
+                "color",
+                "barcode",
+                "code",
+                "secret",
+                "uuid",
+                "lookup",
+                "rollup",
+                "button",
+                "subtable",
+                "number",
+                "currency",
+                "percent",
+                "autonumber",
+                "date",
+                "created",
+                "modified",
+                "checkbox",
+                "choice",
+                "cascade",
+                "progress",
+                "rating",
+                "image",
+                "signature",
+                "files",
+                "gallery",
+                "audio",
+                "video",
+                "url",
+                "email"
+              ],
+              "type": "string"
+            },
+            "strict": {
+              "default": false,
+              "type": "boolean"
+            },
+            "required": {
+              "default": false,
+              "type": "boolean"
+            },
+            "formula": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Formula"
+            },
+            "multi_select": {
+              "default": false,
+              "type": "boolean"
+            },
+            "link_collection_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Link Collection Id"
+            },
+            "link_display_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "default": 1,
+              "title": "Link Display Column"
+            },
+            "currency_symbol": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Currency Symbol"
+            },
+            "precision": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Precision"
+            },
+            "prefix": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Prefix"
+            },
+            "lookup_link_field_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lookup Link Field Id"
+            },
+            "lookup_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Lookup Target Column"
+            },
+            "rollup_collection_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Collection Id"
+            },
+            "rollup_link_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Link Column"
+            },
+            "rollup_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Target Column"
+            },
+            "rollup_op": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "count",
+                    "sum",
+                    "avg",
+                    "min",
+                    "max",
+                    "join"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Rollup Op"
+            },
+            "button_label": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Label"
+            },
+            "button_action": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open_url",
+                    "copy_ref",
+                    "stamp_date",
+                    "increment"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Action"
+            },
+            "button_target_column": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Button Target Column"
+            },
+            "subtable_columns": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subtable Columns"
+            },
+            "choices": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/NestedChoice"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Choices"
+            },
+            "placement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Placement"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "name",
+            "type"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "NestedChoice": {
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/NestedChoice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        },
+        "Placement": {
+          "properties": {
+            "x": {
+              "description": "Zero-based grid column",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "y": {
+              "description": "Zero-based grid row",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "height": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "field": {
+          "$ref": "#/$defs/FieldDefinition"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        }
+      },
+      "required": [
+        "collection_id",
+        "field"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "modify_field",
+    "description": "Modify an existing field's name, strict/required rules, or pick-list choices.",
+    "inputSchema": {
+      "$defs": {
+        "NestedChoice": {
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/NestedChoice"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "field_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Field Id"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "strict": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Strict"
+        },
+        "required": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required"
+        },
+        "choices": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "items": {
+                "$ref": "#/$defs/NestedChoice"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Choices"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        }
+      },
+      "required": [
+        "collection_id",
+        "field_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_field",
+    "description": "Delete a field from a collection. Revision is optional.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "field_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Field Id"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        }
+      },
+      "required": [
+        "collection_id",
+        "field_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "list_records",
+    "description": "Read up to 100 records. Pass next_after_id as after_id for the next page without a view or offset.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "View"
+        },
+        "after_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Id"
+        }
+      },
+      "required": [
+        "collection_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "search_records",
+    "description": "Search records in a collection matching a text query.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "query": {
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "type": "integer"
+        },
+        "after_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "After Id"
+        }
+      },
+      "required": [
+        "collection_id",
+        "query"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "insert_record",
+    "description": "Insert by field name or ID. Choices accept labels or indexes. Set verbose for stored values.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "verbose": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verbose"
+        }
+      },
+      "required": [
+        "collection_id",
+        "values"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "update_record",
+    "description": "Update by field name or ID. Supply revision to reject stale edits and verbose for stored values.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_id": {
+          "type": "integer"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        },
+        "verbose": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verbose"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_id",
+        "values"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "delete_record",
+    "description": "Delete a record from a collection.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_id": {
+          "type": "integer"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "attach_files",
+    "description": "Import local files into Rowseed's files/ folder and attach them to an image, gallery, files, audio, or video field.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "record_id": {
+          "type": "integer"
+        },
+        "field_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Field Id"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "replace": {
+          "default": false,
+          "type": "boolean"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        }
+      },
+      "required": [
+        "collection_id",
+        "record_id",
+        "field_id",
+        "paths"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_form",
+    "description": "Read the current form layout and its revision.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        }
+      },
+      "required": [
+        "collection_id"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "preview_form",
+    "description": "Validate a complete proposed form layout without saving it.",
+    "inputSchema": {
+      "$defs": {
+        "FieldPlacement": {
+          "properties": {
+            "x": {
+              "description": "Zero-based grid column",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "y": {
+              "description": "Zero-based grid row",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "height": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "field_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Field Id"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "field_id"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "placements": {
+          "items": {
+            "$ref": "#/$defs/FieldPlacement"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "collection_id",
+        "placements"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "apply_form",
+    "description": "Save a complete form layout. Revision is optional.",
+    "inputSchema": {
+      "$defs": {
+        "FieldPlacement": {
+          "properties": {
+            "x": {
+              "description": "Zero-based grid column",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "y": {
+              "description": "Zero-based grid row",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "width": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "height": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "field_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Field Id"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "field_id"
+          ],
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "placements": {
+          "items": {
+            "$ref": "#/$defs/FieldPlacement"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        }
+      },
+      "required": [
+        "collection_id",
+        "placements"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "export_csv",
+    "description": "Export all records in a collection to a new CSV file at an absolute output_path. Existing files are preserved.",
+    "inputSchema": {
+      "properties": {
+        "collection_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Collection Id"
+        },
+        "output_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "collection_id",
+        "output_path"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "query_sql",
+    "description": "Execute SQL directly, including writes that bypass validation. For reads, prefer query_view or SELECT from the auto-synced human-readable v_<slug>, rowseed_collections, rowseed_fields, and rowseed_schema_docs views instead of raw hex tables. Prefer typed tools for writes.",
+    "inputSchema": {
+      "properties": {
+        "sql": {
+          "type": "string"
+        },
+        "limit": {
+          "default": 500,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sql"
+      ],
+      "type": "object",
+      "additionalProperties": false
+    }
+  }
+]

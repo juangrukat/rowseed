@@ -1,12 +1,16 @@
 Deployment
 ==========
 
+## Native MCP server
+
+Use the platform build scripts with current stable Rust and Cargo. They build the locked crate at `tools/mcp` and install `rowseed-mcp` beside the desktop executable before packaging. A qmake-only build omits the helper. See the [MCP integration test](../../tools/README.md#verify-the-integration).
+
 ## macOS development build and tests
 
 The development build uses Qt 6.12.1 on Apple Silicon. Install Apple Command Line Tools and the Homebrew modules below. Keep a separate build directory per toolchain. If Homebrew reports conflicting Qt 5 links, `brew unlink qt@5` leaves the Qt 5 installation available by absolute path.
 
 ```sh
-brew install qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
+brew install rust qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
 qmake6 -v
 make test BUILD_DIR=build/qt6
 make macos BUILD_DIR=build/qt6

@@ -4,11 +4,12 @@ root=build/deb
 version=$(awk '/^ *VERSION = / {print $3; exit}' Rowseed.pro)
 mkdir -p "$root"/{DEBIAN,usr/share/doc/rowseed} build/debian
 install -Dm755 build/linux/rowseed "$root/usr/bin/rowseed"
+install -Dm755 build/linux/rowseed-mcp "$root/usr/bin/rowseed-mcp"
 install -Dm644 build/linux/rowseed.desktop "$root/usr/share/applications/rowseed.desktop"
 install -Dm644 resources/images/icons/rowseed.png "$root/usr/share/pixmaps/rowseed.png"
 cp LICENSE NOTICE "$root/usr/share/doc/rowseed/"
 touch build/debian/control
-deps=$(cd build && dpkg-shlibdeps -O linux/rowseed | sed -n 's/^shlibs:Depends=//p')
+deps=$(cd build && dpkg-shlibdeps -O linux/rowseed linux/rowseed-mcp | sed -n 's/^shlibs:Depends=//p')
 test -n "$deps"
 cat > "$root/DEBIAN/control" <<META
 Package: rowseed

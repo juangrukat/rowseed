@@ -29,7 +29,8 @@ async def exercise(client, folder):
             assert response.isError and failure in message, (name, failure, message)
             return
         assert not response.isError, (name, message)
-        return json.loads(message)
+        assert response.structuredContent == json.loads(message), name
+        return response.structuredContent
 
     await client.initialize()
     tools = {tool.name for tool in (await client.list_tools()).tools}
@@ -86,6 +87,13 @@ async def exercise(client, folder):
     ]:
         bad.write_text(content)
         await call("inspect_import", path=str(bad), failure=reason)
+    legacy = folder / "legacy.csv"
+    legacy.write_bytes("SKU;Title\n007;Café".encode("cp1252"))
+    detected = await call("inspect_import", path=str(legacy), delimiter=";", encoding="windows-1252")
+    assert detected["sample"] == [{"SKU": "007", "Title": "Café"}]
+    duplicate = folder / "duplicate.jsonl"
+    duplicate.write_text('{"Title":"A","Title":"B"}')
+    await call("inspect_import", path=str(duplicate), failure="Duplicate JSON")
     plan = await call("import_records", **data)
     assert plan["inserts"] == 1 and not plan["applied"]
     assert not (await call("list_records", collection_id=cid))["records"]
@@ -109,6 +117,12 @@ async def exercise(client, folder):
     book.active.append(["003", "=1+4", None, "Open"])
     book.save(workbook_with_formulas)
     await call("inspect_import", path=str(workbook_with_formulas), failure="B4")
+    sparse = Workbook()
+    sparse.active["A1"] = "Code"
+    sparse.active["ZZ100001"] = 1
+    sparse_path = folder / "sparse.xlsx"
+    sparse.save(sparse_path)
+    await call("inspect_import", path=str(sparse_path), failure="smaller worksheet")
     data["path"] = str(path)
     plan = await call("import_records", **data)
     assert (plan["updates"], plan["inserts"]) == (1, 1)
@@ -220,7 +234,7 @@ async def exercise(client, folder):
         failure="Unsupported image",
     )
     png_bytes = base64.b64decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK1cAAAAASUVORK5CYII="
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="
     )
     pixel = folder / "pixel.png"
     pixel.write_bytes(png_bytes)
@@ -617,16 +631,6 @@ async def exercise(client, folder):
             await call(tool, **kwargs)
             timings.append((time.perf_counter() - start) * 1000)
         print(f"{tool} median {statistics.median(timings):.2f} ms", flush=True)
-    from unittest.mock import patch
-
-    import rowseed_mcp
-
-    for method, args in [("insert_record", {}), ("update_record", {"record_id": 1, "revision": "v1"})]:
-        with patch.object(rowseed_mcp, "_exchange", return_value={"result": {"id": 1}}) as exchange:
-            getattr(rowseed_mcp, method)(collection_id=2, values={"3": "2026", "4": "Title"}, **args)
-            exchange.assert_called_once()
-            assert json.loads(exchange.call_args.args[0])["method"] == method
-
     years = await call("create_collection", name="Years", fields=[
         {"name": "Year", "type": "choice", "choices": ["2025", "2026"]},
         {"name": "Title", "type": "text"},
@@ -718,16 +722,52 @@ async def exercise(client, folder):
     print(f"MCP integration passed for all {len(tools)} tools", flush=True)
 
 
+async def concurrent_clients(server, client):
+    async def invoke(session, tool, **args):
+        result = await session.call_tool(tool, args)
+        assert not result.isError, result.content
+        return result.structuredContent
+
+    collection = await invoke(client, "create_collection", name="Concurrent",
+                              fields=[{"name": "Title", "type": "text"}])
+    cid = collection["id"]
+    key = str(collection["fields"][0]["id"])
+    ready = asyncio.Event()
+    started = 0
+
+    async def writer(i):
+        nonlocal started
+        async with stdio_client(server) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            started += 1
+            if started == 7:
+                ready.set()
+            await asyncio.wait_for(ready.wait(), 15)
+            for n in range(20):
+                await invoke(session, "insert_record", collection_id=cid, values={key: f"{i}-{n}"})
+
+    await asyncio.gather(*(writer(i) for i in range(7)))
+    rows = await invoke(client, "query_view", view_name=collection["view_name"], limit=200)
+    assert rows["count"] == 140
+    assert {r["title"] for r in rows["rows"]} == {f"{i}-{n}" for i in range(7) for n in range(20)}
+    await invoke(client, "delete_collection", collection_id=cid)
+    print("Seven concurrent writers verified, 140 unique rows", flush=True)
+
+
 async def main():
     if not Path.home().name.startswith("rowseed-mcp-") or not os.environ.get("ROWSEED_TEST_MCP"):
         raise SystemExit("Use the isolated GuiSmoke MCP runner.")
     config = json.loads(os.environ["ROWSEED_TEST_CONFIG"])
     assert config["args"][-2:] == ["--app", os.environ["ROWSEED_TEST_MCP"]]
-    assert Path(config["args"][2]).read_bytes() == Path(__file__).with_name("rowseed_mcp.py").read_bytes()
-    server = StdioServerParameters(**config, env=dict(os.environ))
+    assert Path(config["command"]).stem == "rowseed-mcp"
+    assert len(config["args"]) == 2
+    # The Python client is test infrastructure. The installed server must stand alone.
+    server = StdioServerParameters(**config, env=dict(os.environ, PATH="/nonexistent"))
     with tempfile.TemporaryDirectory() as tmp:
         async with stdio_client(server) as (read, write), ClientSession(read, write) as client:
             await exercise(client, Path(tmp))
+            if not os.getenv("ROWSEED_TEST_PREFERENCES") and os.getenv("ROWSEED_REQUIRE_DIRECT"):
+                await concurrent_clients(server, client)
 
 
 if __name__ == "__main__":

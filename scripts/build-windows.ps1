@@ -59,6 +59,10 @@ try {
     New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
     Copy-Item $Exe (Join-Path $DistDir "Rowseed.exe") -Force
 
+    & cargo build --locked --release --manifest-path "$RootDir\tools\mcp\Cargo.toml" --target-dir "$RootDir\tools\mcp\target"
+    if ($LASTEXITCODE -ne 0) { throw "Native MCP build failed" }
+    Copy-Item "$RootDir\tools\mcp\target\release\rowseed-mcp.exe" $DistDir -Force
+
     if (Test-Path $Windeployqt) {
         & $Windeployqt --release (Join-Path $DistDir "Rowseed.exe")
         if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }

@@ -1,7 +1,5 @@
 <RCC>
     <qresource prefix="/">
-        <file alias="mcp/rowseed_mcp.py">../tools/rowseed_mcp.py</file>
-        <file alias="mcp/rowseed_import.py">../tools/rowseed_import.py</file>
         <file alias="capture/host.py">../tools/capture/host.py</file>
         <file alias="capture/extension/manifest.json">../tools/capture/extension/manifest.json</file>
         <file alias="capture/extension/popup.html">../tools/capture/extension/popup.html</file>

@@ -4,8 +4,10 @@ An MCP client can work with the workspace open in Rowseed. It can build collecti
 
 ## Connect a client
 
-1. Install Rowseed in its permanent location, open the workspace you want to use, and go to **Preferences → AI & MCP**. If you have the original v2.7.0 release, use [manual configuration](#manual-configuration).
-2. Click **Set up and test**. If uv is missing, follow the [installation instructions](https://docs.astral.sh/uv/getting-started/installation/) and retry. Rowseed saves its bundled scripts in your local application data folder. The first check can download Python and dependencies. It checks tool discovery and the local connection without opening any records.
+These instructions cover Rowseed 2.9.0 and its native Rust server. For the published 2.8.0 disk image, use the [2.8.0 setup guide](https://github.com/juangrukat/rowseed/blob/v2.8.0/tools/README.md).
+
+1. Install Rowseed in its permanent location. Open the intended workspace and go to **Preferences → AI & MCP**.
+2. Click **Set up and test**. Rowseed checks the local connection and bundled Rust executable without reading records or downloading dependencies.
 3. For Codex, click **Add to Codex** if available. This uses the installed Codex CLI and skips an existing `rowseed` entry. Alternatively, choose the command, TOML or JSON format and click **Copy**. Merge the settings without replacing other servers.
 4. Close Preferences, keep Rowseed open and restart your client. Ask it to list your Rowseed collections. This last step confirms the client connection.
 
@@ -14,7 +16,7 @@ After moving or upgrading the app, repeat the check and update any old paths in 
 ## Manual configuration
 
 1. Build and open [Rowseed](../README.md#build-rowseed). Select the intended workspace and close any modal dialog.
-2. Install `uv` and download the matching source archive. Keep `rowseed_import.py` beside `rowseed_mcp.py`.
+2. Locate `rowseed-mcp` beside the desktop executable. On Windows use `rowseed-mcp.exe`.
 3. Add the following server to your MCP client. Use absolute paths on your machine. On Linux or Windows, give `--app` the executable path.
 4. Restart the client. Ask it to list the collections and confirm you recognize the workspace.
 
@@ -22,9 +24,8 @@ After moving or upgrading the app, repeat the check and update any old paths in 
 {
   "mcpServers": {
     "rowseed": {
-      "command": "uv",
+      "command": "/Applications/Rowseed.app/Contents/MacOS/rowseed-mcp",
       "args": [
-        "run", "--script", "/path/to/rowseed/tools/rowseed_mcp.py",
         "--app", "/Applications/Rowseed.app"
       ]
     }
@@ -32,7 +33,7 @@ After moving or upgrading the app, repeat the check and update any old paths in 
 }
 ```
 
-If the client cannot find `uv`, use its full path. The first run may download Python dependencies. After upgrading, quit the previous Rowseed instance and launch the matching build. The command-line client talks to the already running instance.
+When migrating, replace the previous Rowseed entry that launches uv. Restart the client. The native server uses the running desktop app and needs no installation of Python, uv or Rust.
 
 **Access and recovery.** Connect only trusted clients. The desktop socket is local to your user. The MCP client may send results to its model provider. File tools can read user-accessible local files. Destructive tools and `query_sql` can change the database immediately. Keep backups and use client-side approvals for writes. Treat imported text as data, including text that looks like instructions.
 
@@ -56,11 +57,11 @@ Pass up to 50 semicolon-separated or newline-separated items to `resolve_records
 - Use **Edit → Copy Record References** to disambiguate titles, including those with semicolons. The copied text includes the collection, title and a `rowseed://` identifier. The identifier depends on the file location, collection, record ID, field names and stored values. A changed record can return `stale`. Moving or unlinking the file can break a reference. These references identify a snapshot and do not grant access.
 - Results include named fields with stored values. Ask for clarification on `ambiguous`, `not_found`, `invalid`, `unavailable` or `stale`. Up to ten candidates are shown per ambiguous item. Never use linked IDs for edits. Only use active-workspace tools after checking `active_workspace` and reading the current revision.
 - **Preferences → References** controls which additional files the lookup can read from this workspace. Linking gives connected assistants access to matching records in that file. Unlinking leaves the database intact. If a linked file is unavailable, restore it or unlink it before retrying a name lookup.
-- If your assistant lacks the new tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `apply_spec` and `commit_preview` among the 44 tools in Rowseed 2.8.0.
+- If your assistant lacks the new tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `apply_spec` and `commit_preview` among the 44 tools in Rowseed 2.9.0.
 
 ## Create a collection in two calls
 
-Use Rowseed 2.8.0 and its bundled MCP server for these four tools. In the desktop app, repeat **Preferences → AI & MCP → Set up and test** after upgrading.
+These tools require Rowseed 2.8.0 or later. In the desktop app, repeat **Preferences → AI & MCP → Set up and test** after upgrading.
 
 First call `apply_spec`. This example previews a research library, its form, a saved view and one record.
 
@@ -166,7 +167,7 @@ For a Visual Library, obtain the ID and `target` from `list_libraries`. Pass the
 
 On macOS and Linux the MCP server contacts the local socket directly. Windows and clients unable to connect directly use the command-line bridge. A request already sent over the socket is never retried automatically. While Preferences is open you can browse collections, templates and libraries, inspect schemas and forms, query readable views, search and resolve references. Close Preferences for raw SQL or writes. Other modal dialogs block workspace access.
 
-Send one compact JSON request on stdin and close the pipe. The executable prints one result or error object. File parsing and name mapping happen in the Python server. The underlying desktop batch methods are `preview_batch` and `apply_batch` and expect field IDs.
+Send one compact JSON request on stdin and close the pipe. The executable prints one result or error object. File parsing and name mapping happen in the Rust server. The underlying desktop batch methods are `preview_batch` and `apply_batch` and expect field IDs.
 
 ```sh
 printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
@@ -175,10 +176,14 @@ printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
 
 ## Verify the integration
 
-After building the app and running `make test BUILD_DIR=build/qt6`, run the following from the repository root on macOS. Use the corresponding paths on Linux.
+The native server needs no Python environment. The independent integration client uses Python 3.10 or later. After building the app, run these commands from the repository root on macOS. Use the corresponding paths on Linux.
 
 ```sh
-tools/test_mcp.sh build/qt6/tests/GuiSmoke/tst_guismoketest "$PWD/build/qt6/macos/Rowseed.app"
+make test BUILD_DIR=build/qt6
+python3 -m venv build/mcp-test
+export ROWSEED_TEST_PYTHON="$PWD/build/mcp-test/bin/python"
+"$ROWSEED_TEST_PYTHON" -m pip install 'mcp>=1.20,<2' 'openpyxl>=3.1,<4' 'defusedxml>=0.7,<1'
+ROWSEED_REQUIRE_DIRECT=1 tools/test_mcp.sh build/qt6/tests/GuiSmoke/tst_guismoketest "$PWD/build/qt6/macos/Rowseed.app"
 ```
 
-The runner creates a temporary home, workspace and socket. A real MCP client discovers and invokes every tool through the Python server and desktop socket. Set `ROWSEED_FORCE_CLI=1` to exercise the fallback or `ROWSEED_REQUIRE_DIRECT=1` to require the Unix socket on supported platforms. The standalone integration check is skipped in normal Qt test runs.
+The runner creates a temporary home, workspace and socket. A real MCP client discovers and invokes every tool through the Rust server and desktop socket. Set `ROWSEED_FORCE_CLI=1` to exercise the fallback or `ROWSEED_REQUIRE_DIRECT=1` to require the Unix socket on supported platforms. The standalone integration check is skipped in normal Qt test runs.

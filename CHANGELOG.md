@@ -1,5 +1,11 @@
 CHANGELOG
 
+Version 2.9.0
+=============
+
+- Replaced the Python MCP runtime with a bundled Rust executable for all 44 tools. Update the Rowseed client entry using Preferences → AI & MCP and restart the client.
+- Image palettes now use a frequency histogram. Extracted colors may differ from the previous version.
+
 Version 2.8.0
 =============
 

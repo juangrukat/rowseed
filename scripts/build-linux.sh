@@ -19,6 +19,9 @@ BUILD_DIR="$PWD"
 "$QMAKE" "$ROOT_DIR/Rowseed.pro" CONFIG+=release
 make -j"$JOBS"
 
+cargo build --locked --release --manifest-path "$ROOT_DIR/tools/mcp/Cargo.toml" --target-dir "$ROOT_DIR/tools/mcp/target"
+install -m 755 "$ROOT_DIR/tools/mcp/target/release/rowseed-mcp" "$BUILD_DIR/rowseed-mcp"
+
 cat > "$BUILD_DIR/rowseed.desktop" <<EOF
 [Desktop Entry]
 Type=Application

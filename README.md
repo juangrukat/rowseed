@@ -2,7 +2,7 @@
 
 A desktop database for things you want to keep, find and use again. Build a photo library, track a project or catalogue a collection with your own fields. Rowseed keeps records in SQLite and attachments in a folder on your computer. You can work offline without an account.
 
-[Download for Mac](https://github.com/juangrukat/rowseed/releases/download/v2.8.0/Rowseed-2.8.0-macos-arm64.dmg) · [First collection](#your-first-collection) · [Backups](#protect-your-workspace) · [Automation](#automation) · [Build from source](#build-rowseed)
+[Download for Mac](https://github.com/juangrukat/rowseed/releases/download/v2.9.0/Rowseed-2.9.0-macos-arm64.dmg) · [First collection](#your-first-collection) · [Backups](#protect-your-workspace) · [Automation](#automation) · [Build from source](#build-rowseed)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/visual-library-dark.png">
@@ -11,10 +11,10 @@ A desktop database for things you want to keep, find and use again. Build a phot
 
 ## Install on macOS
 
-The **Rowseed 2.8.0** disk image is for **Apple Silicon running macOS 27.2 or later**. The bundled Qt libraries set the minimum version. For earlier packages, see [all releases](https://github.com/juangrukat/rowseed/releases).
+The **Rowseed 2.9.0** disk image is for **Apple Silicon running macOS 27.2 or later**. The bundled Qt libraries set the minimum version. For earlier packages, see [all releases](https://github.com/juangrukat/rowseed/releases).
 
 1. If you are upgrading, quit Rowseed and copy your entire workspace to a safe location.
-2. Download `Rowseed-2.8.0-macos-arm64.dmg` and [SHA256SUMS](https://github.com/juangrukat/rowseed/releases/download/v2.8.0/SHA256SUMS) to the same folder. Run `shasum -a 256 -c SHA256SUMS` there and check that the image reports `OK`.
+2. Download `Rowseed-2.9.0-macos-arm64.dmg` and [SHA256SUMS](https://github.com/juangrukat/rowseed/releases/download/v2.9.0/SHA256SUMS) to the same folder. Run `shasum -a 256 -c SHA256SUMS` there and check that the image reports `OK`.
 3. Open the disk image, drag **Rowseed** to **Applications**, then eject the image.
 4. Launch Rowseed from Applications. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, verify the source and checksum before using **System Settings → Privacy & Security → Open Anyway**.
 
@@ -78,10 +78,15 @@ The default workspace is `~/Documents/Rowseed`. It contains `data.db`, `files/` 
 
 ## Automation
 
-Rowseed 2.8.0 includes 44 MCP tools and a [two-call collection workflow](tools/README.md#create-a-collection-in-two-calls). Preview a form, saved views and seed data together, then commit by token. After upgrading, repeat **Preferences → AI & MCP → Set up and test** and restart your client.
+Rowseed 2.9.0 bundles a **native Rust MCP server** with 44 tools. You can connect a local AI client without installing Python, uv or Rust. Rowseed keeps control of database writes, revisions and recovery points.
+
+1. Open the workspace you want to use and select **Preferences → AI & MCP → Set up and test**.
+2. Copy the generated configuration into your client. If you are upgrading from 2.8.0, replace the old Rowseed entry that launches uv.
+3. Restart the client with Rowseed open. Ask it to list your collections before making changes.
+
+Try the [two-call collection workflow](tools/README.md#create-a-collection-in-two-calls). Preview the form, saved views and initial records together, then commit the reviewed plan with its one-use token.
 
 - **Browser capture** saves links, screenshots and page images from Chrome or Brave on Mac. Start in **Preferences → Browser Capture** and follow the [extension guide](tools/capture/README.md).
-- **AI clients** connect through **Preferences → AI & MCP → Set up and test**. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if prompted, add the client configuration and restart the client with Rowseed open. See the [MCP guide](tools/README.md) for imports, previews and batch changes.
 - **Record references** let you point an assistant to specific rows. Select records and choose **Edit → Copy Record References**. Link other databases for read-only lookup under **Preferences → References**.
 - **SQL tools** can query readable `v_<slug>` views. Discover collections and fields through `rowseed_collections`, `rowseed_fields` and `rowseed_schema_docs`. See the [SQLite and DuckDB guide](docs/agent-data-access.md).
 
@@ -99,14 +104,14 @@ Choose **File → Switch Workspace → Open Workspace Folder** and select `Rowse
 
 ## Build Rowseed
 
-Rowseed uses **C++17 and Qt 6** with qmake. The macOS development build was tested on Apple Silicon with Qt 6.12.1. Qt 5.15 remains a compatibility option. Use separate build directories for each Qt version.
+Rowseed uses **C++17 and Qt 6** with qmake. Install stable Rust and Cargo to build the MCP helper on all platforms. The macOS development build was tested on Apple Silicon with Qt 6.12.1. Qt 5.15 remains a compatibility option. Use separate build directories for each Qt version.
 
 ### macOS
 
 Install Apple Command Line Tools and Homebrew, then run these commands from the repository root.
 
 ```sh
-brew install qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
+brew install rust qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
 make macos BUILD_DIR=build/qt6
 ./scripts/package-macos.sh build/qt6/macos/Rowseed.app
 ```

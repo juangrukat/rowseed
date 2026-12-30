@@ -3,9 +3,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
-#include <QCryptographicHash>
-#include <QDir>
-#include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -15,25 +13,11 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
-QString findUv()
-{
-    // Finder and desktop launchers often omit the user's shell paths.
-    QStringList paths{QDir::homePath() + "/.local/bin", QDir::homePath() + "/.cargo/bin"};
-#ifdef Q_OS_WIN
-    paths << qEnvironmentVariable("LOCALAPPDATA") + "/Microsoft/WinGet/Links";
-#else
-    paths << "/opt/homebrew/bin" << "/usr/local/bin";
-#endif
-    const auto uv = QStandardPaths::findExecutable("uv");
-    return uv.isEmpty() ? QStandardPaths::findExecutable("uv", paths) : uv;
-}
-
 QString findCodex()
 {
     auto cli = QStandardPaths::findExecutable("codex");
@@ -47,36 +31,25 @@ QString findCodex()
     return cli;
 }
 
-QString prepareServer()
+QString serverPath(const QString &app)
 {
-    const QStringList names{"rowseed_mcp.py", "rowseed_import.py"};
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    QList<QByteArray> files;
-    for (const auto &name : names) {
-        QFile source(":/mcp/" + name);
-        if (!source.open(QIODevice::ReadOnly))
-            return {};
-        files << source.readAll();
-        hash.addData(files.last());
-    }
-    const auto base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-    const auto path = base + "/mcp/" + QString::fromLatin1(hash.result().toHex().left(16));
-    if (base.isEmpty() || !QDir().mkpath(path))
-        return {};
-    for (int i = 0; i < names.size(); ++i) {
-        QSaveFile output(path + "/" + names[i]);
-        if (!output.open(QIODevice::WriteOnly) || output.write(files[i]) != files[i].size() || !output.commit())
-            return {};
-    }
-    return path + "/" + names.first();
+#ifdef Q_OS_MACOS
+    if (app.endsWith(".app"))
+        return app + "/Contents/MacOS/rowseed-mcp";
+#endif
+#ifdef Q_OS_WIN
+    return QFileInfo(app).absolutePath() + "/rowseed-mcp.exe";
+#else
+    return QFileInfo(app).absolutePath() + "/rowseed-mcp";
+#endif
 }
 
-QString configuration(int format, const QString &uv, const QStringList &args)
+QString configuration(int format, const QString &program, const QStringList &args)
 {
     const auto array = QJsonArray::fromStringList(args);
     if (format == 0) {
         QStringList words{"codex", "mcp", "add", "rowseed", "--"};
-        for (auto word : QStringList{uv} + args) {
+        for (auto word : QStringList{program} + args) {
 #ifdef Q_OS_WIN
             word.replace("'", "''");
 #else
@@ -87,12 +60,12 @@ QString configuration(int format, const QString &uv, const QStringList &args)
         return words.join(' ');
     }
     if (format == 1) {
-        const auto command = QJsonDocument(QJsonArray{uv}).toJson(QJsonDocument::Compact);
+        const auto command = QJsonDocument(QJsonArray{program}).toJson(QJsonDocument::Compact);
         return QStringLiteral("[mcp_servers.rowseed]\ncommand = %1\nargs = %2")
             .arg(QString::fromUtf8(command.mid(1, command.size() - 2)),
                  QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
     }
-    const QJsonObject server{{"command", uv}, {"args", array}};
+    const QJsonObject server{{"command", program}, {"args", array}};
     return QString::fromUtf8(QJsonDocument(QJsonObject{
         {"mcpServers", QJsonObject{{"rowseed", server}}}}).toJson(QJsonDocument::Indented));
 }
@@ -117,7 +90,7 @@ McpSetupPage::McpSetupPage(const QString &executable, QWidget *parent) : QWidget
     label(tr("MCP lets a trusted assistant search, import, edit and delete records. "
              "It can also read local files and run SQL. Your provider may receive data."));
     layout->addSpacing(4);
-    label(tr("<b>1. Prepare the local server</b><br>The server is included. The first check may download Python and packages via uv."));
+    label(tr("<b>1. Prepare the local server</b><br>The native server is included. No extra installation is needed."));
     auto *row = new QHBoxLayout;
     layout->addLayout(row);
     auto *check = new QPushButton(tr("Set up and test"), this);
@@ -125,9 +98,6 @@ McpSetupPage::McpSetupPage(const QString &executable, QWidget *parent) : QWidget
     check->setAutoDefault(false);
     check->setStyleSheet("QPushButton:enabled { background: palette(highlight); color: palette(highlighted-text); }");
     row->addWidget(check);
-    auto *install = new QLabel(tr("<a href=\"https://docs.astral.sh/uv/getting-started/installation/\">Install uv</a>"), this);
-    install->setOpenExternalLinks(true);
-    row->addWidget(install);
     row->addStretch();
     auto *status = label(QString());
     status->setObjectName("mcpStatus");
@@ -248,38 +218,27 @@ McpSetupPage::McpSetupPage(const QString &executable, QWidget *parent) : QWidget
         registration->start(codex, QStringList{"mcp", "add", "rowseed", "--", process->program()}
                                     + args.mid(0, args.size() - 1));
     });
-    auto detect = [=] {
-        const auto uv = findUv();
-        install->setVisible(uv.isEmpty());
-        status->setText(uv.isEmpty() ? tr("Install uv, then click Set up and test again.")
-                                      : tr("uv found. Ready to check the server."));
-        return uv;
-    };
-    detect();
+    const auto server = serverPath(executable);
     refresh();
     connect(check, &QPushButton::clicked, this, [=] {
         status->setToolTip(QString());
         process->setProperty("ready", false);
         refresh();
-        const auto uv = detect();
-        if (uv.isEmpty())
-            return;
-        const auto script = prepareServer();
-        if (script.isEmpty()) {
-            status->setText(tr("Could not save the server. Check your app data folder permissions."));
+        if (!QFileInfo(server).isExecutable()) {
+            status->setText(tr("Bundled MCP server is missing. Reinstall Rowseed."));
             return;
         }
-        status->setText(tr("Preparing dependencies and checking the connection…"));
+        status->setText(tr("Checking the local server…"));
         check->setEnabled(false);
         timeout->start(120000);
-        process->start(uv, {"run", "--script", script, "--app", executable, "--check"});
+        process->start(server, {"--app", executable, "--check"});
     });
     connect(timeout, &QTimer::timeout, process, &QProcess::kill);
     connect(process, &QProcess::errorOccurred, this, [=](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             timeout->stop();
             check->setEnabled(true);
-            status->setText(tr("Could not start uv. Check the installation and retry."));
+            status->setText(tr("Could not start the MCP server. Check the installation and retry."));
         }
     });
     connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
@@ -293,7 +252,7 @@ McpSetupPage::McpSetupPage(const QString &executable, QWidget *parent) : QWidget
         const auto details = QString::fromUtf8(process->readAllStandardError()).trimmed();
         status->setToolTip(details.toHtmlEscaped());
         status->setText(ready ? tr("Local server ready with %1 tools. Connect your client below.").arg(count)
-                        : expired ? tr("Check timed out. Check your network and retry.")
+                        : expired ? tr("Check timed out. Check the local app and retry.")
                         : tr("Check failed. %1").arg(details.section('\n', -1).left(150)));
         refresh();
     });

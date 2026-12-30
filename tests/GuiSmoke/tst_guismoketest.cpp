@@ -911,7 +911,8 @@ void GuiSmokeTest::testMcp()
         if (modal) env.insert("ROWSEED_TEST_PREFERENCES","1");
         process.setProcessEnvironment(env);
         process.setProcessChannelMode(QProcess::ForwardedChannels);
-        process.start("uv", {"run", "--script", QFINDTESTDATA("../../tools/test_mcp.py")});
+        process.start(qEnvironmentVariable("ROWSEED_TEST_PYTHON", "python3"),
+                      {"-B", QFINDTESTDATA("../../tools/test_mcp.py")});
         QVERIFY(process.waitForStarted());
         // Use a live event loop so polling sleeps do not dominate local socket timings.
         QEventLoop loop;

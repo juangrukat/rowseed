@@ -12,7 +12,7 @@ win32:lessThan(QT_MAJOR_VERSION, 6) {
 
 macx {
     TARGET = Rowseed
-    VERSION = 2.8.0
+    VERSION = 2.9.0
     QMAKE_INFO_PLIST = resources/Rowseed-Info.plist
     OBJECTIVE_SOURCES += widgets/macsystemsymbol.mm
 }

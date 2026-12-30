@@ -35,6 +35,9 @@ if [[ "${BUNDLE_QT:-1}" == "1" ]]; then
     "$MACDEPLOYQT" "$APP" -always-overwrite
 fi
 
+cargo build --locked --release --manifest-path "$ROOT_DIR/tools/mcp/Cargo.toml" --target-dir "$ROOT_DIR/tools/mcp/target"
+install -m 755 "$ROOT_DIR/tools/mcp/target/release/rowseed-mcp" "$APP/Contents/MacOS/rowseed-mcp"
+
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 

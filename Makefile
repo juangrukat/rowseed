@@ -13,7 +13,7 @@ help:
 	@echo "Rowseed build targets:"
 	@echo "  make macos      Build & bundle macOS Rowseed.app (Qt 6 preferred)"
 	@echo "  make linux      Build Linux release binary in $(BUILD_DIR)/linux/rowseed"
-	@echo "  make test       Build and run all Qt Test suites (offscreen)"
+	@echo "  make test       Run Rust MCP tests and all Qt Test suites (offscreen)"
 	@echo "  make test-asan  Build and run all Qt Test suites with ASan + UBSan"
 	@echo "  make clean      Remove $(BUILD_DIR)/"
 	@echo ""
@@ -28,6 +28,7 @@ linux:
 		./scripts/build-linux.sh
 
 test:
+	cargo test --locked --release --manifest-path tools/mcp/Cargo.toml
 	@set -eu; \
 	source_dir="$$PWD"; \
 	case "$(BUILD_DIR)" in /*) out_dir="$(BUILD_DIR)" ;; *) out_dir="$$source_dir/$(BUILD_DIR)" ;; esac; \
