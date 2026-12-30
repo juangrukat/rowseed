@@ -72,7 +72,7 @@ public:
     bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
     void recalculateRow(int row);
     QString editError() const { return m_editError; }
-    static QString searchFilter(int collection, const QString &query, bool literal = false);
+    static QString searchFilter(int collection, const QString &query, bool literal = false, bool accents = false);
 
 signals:
     /** Emitted after a model sort operation */

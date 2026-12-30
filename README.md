@@ -1,20 +1,74 @@
 # Rowseed
 
-A desktop database for things you want to keep, find and use again. Build a photo library, track a project or catalogue a collection with your own fields. Rowseed keeps records in SQLite and attachments in a folder on your computer. You can work offline without an account.
+**A visual SQLite database for people and their AI tools.**
 
-[Download for Mac](https://github.com/juangrukat/rowseed/releases/download/v2.9.0/Rowseed-2.9.0-macos-arm64.dmg) · [First collection](#your-first-collection) · [Backups](#protect-your-workspace) · [Automation](#automation) · [Build from source](#build-rowseed)
+Browse a photo archive as a gallery, turn a project list into a board, or ask an assistant to build a research library from a spreadsheet. Rowseed gives you editable forms, a native desktop app and a Rust automation server over the same local data. Work offline, without an account.
+
+**1 million records in 47.4 seconds** · **7 concurrent clients with zero append retries** · [See the benchmarks](#benchmarks)
+
+[Download for Mac](https://github.com/juangrukat/rowseed/releases/download/v2.10.0/Rowseed-2.10.0-macos-arm64.dmg) · [First collection](#your-first-collection) · [Backups](#protect-your-workspace) · [Automation](#automation) · [Build from source](#build-rowseed)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/visual-library-dark.png">
   <img src="docs/screenshots/visual-library.png" alt="Visual Library with three botanical photo cards, favorites, ratings and saved views" width="100%">
 </picture>
 
+## Inside Rowseed
+
+I built Rowseed around a simple idea. You should be able to drag a photo into a collection, find it by color, and query its record in SQL without maintaining three copies of your library.
+
+- **Design the database visually.** Start with a template, arrange fields on a grid and link related records. Switch between cards, forms and tables without exporting anything.
+- **Review what an agent will change.** Preview a collection, its layout, saved views and seed records in one call. Commit the reviewed plan with a one-use token. Rowseed rejects stale edits while letting independent appends proceed.
+- **Keep the data portable.** Records live in SQLite, attachments in a regular folder. Readable SQL views give tools like DuckDB access to named fields and choice labels.
+
+[Form editor](#design-forms-and-edit-records) · [File browser and project board](#search-across-collections) · [Sample workspace](#try-sample-data)
+
+## Benchmarks
+
+### From Python to native Rust
+
+The first automation server launched the desktop executable for each request. Moving to a local socket removed most of that cost. Bundling the Rust server brought startup and tool discovery down to **5 ms** and removed the Python setup step for users.
+
+| Local MCP operation | Original Python | Python with socket | Native Rust | Original to native |
+| --- | ---: | ---: | ---: | ---: |
+| Start and discover tools | 250 ms | 243 ms | 5 ms | 50× |
+| Get one record | 38 ms | 1.37 ms | 0.16 ms | 238× |
+| Query a SQL view | 106 ms | 1.73 ms | 0.35 ms | 303× |
+| Insert one record | 41 ms | 2.11 ms | 0.61 ms | 67× |
+| Preview and commit 1,000 rows | 274 ms | 60 ms | 51.57 ms | 5.3× |
+
+These historical measurements used the same Mac with Rowseed open, a 2,641-record collection for lookups and short synthetic rows for writes. Times exclude model inference. Speedups are rounded and reflect the whole implementation, including the transport changes.
+
+### A million rows and seven writers
+
+The **2.10.0** stress tests exercised two different workloads on Apple Silicon.
+
+| Workload | Measured result |
+| --- | --- |
+| One client, 1,000 batches of 1,000 rows | 47.4 s of batch time, about 21,100 rows/s including preview and commit |
+| Latency per 1,000 rows | 47.09 ms median · 49.37 ms p95 · 61.14 ms slowest |
+| Seven clients, 10 rounds of 500 rows each | 35,000 distinct titles, 70 committed batches, **0 retries** |
+| Read 50 long records | 36,511 bytes for full records, 2,165 bytes for titles capped at 32 characters without revisions |
+
+The earlier seven-client run needed **82 retries**. Each preview predicted the next row ID, so an unrelated insert could invalidate the plan. Rowseed now assigns final IDs at commit and checks the schema, matched records and revisions again. In the new test all seven clients finish previewing before any client commits in each round.
+
+<details>
+<summary>Method, limits and how to reproduce</summary>
+
+The million-row test uses synthetic titles, numeric ranks and a two-option choice field with a saved view. It verifies the row count, distinct titles and sum of ranks. Timings exclude data generation, verification and cleanup. The earlier sustained slowdown did not recur in two runs. Its cause remains unknown. Media attachments, relationship-heavy schemas and other hardware can give different results.
+
+The read comparison measures JSON result bytes before MCP framing. The smaller response omits fields and shortens text. Use full records when you need every value.
+
+Follow the [MCP test instructions](tools/README.md#optional-batch-diagnostics) to run the isolated suite. Set `ROWSEED_REQUIRE_DIRECT=1` for the seven-client test. Add `ROWSEED_MILLION_TEST=1` for the separate scale test and `ROWSEED_BATCH_TIMING=1` for phase timings.
+
+</details>
+
 ## Install on macOS
 
-The **Rowseed 2.9.0** disk image is for **Apple Silicon running macOS 27.2 or later**. The bundled Qt libraries set the minimum version. For earlier packages, see [all releases](https://github.com/juangrukat/rowseed/releases).
+The **Rowseed 2.10.0** disk image is for **Apple Silicon running macOS 27.2 or later**. The bundled Qt libraries set the minimum version. For earlier packages, see [all releases](https://github.com/juangrukat/rowseed/releases).
 
 1. If you are upgrading, quit Rowseed and copy your entire workspace to a safe location.
-2. Download `Rowseed-2.9.0-macos-arm64.dmg` and [SHA256SUMS](https://github.com/juangrukat/rowseed/releases/download/v2.9.0/SHA256SUMS) to the same folder. Run `shasum -a 256 -c SHA256SUMS` there and check that the image reports `OK`.
+2. Download `Rowseed-2.10.0-macos-arm64.dmg` and [SHA256SUMS](https://github.com/juangrukat/rowseed/releases/download/v2.10.0/SHA256SUMS) to the same folder. Run `shasum -a 256 -c SHA256SUMS` there and check that the image reports `OK`.
 3. Open the disk image, drag **Rowseed** to **Applications**, then eject the image.
 4. Launch Rowseed from Applications. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, verify the source and checksum before using **System Settings → Privacy & Security → Open Anyway**.
 
@@ -53,6 +107,10 @@ Use **Board** to group records by a single-choice field, preferably Status. **Ca
 
 ## Design forms and edit records
 
+![Home Inventory form with an espresso machine, purchase details, warranty, photos and notes](docs/screenshots/form-view.png)
+
+The inventory form keeps the receipt, warranty and care instructions with the item. Switch to the table below to compare purchases and check totals.
+
 Add text, Markdown, numbers, dates, reminders, ratings, barcodes, cascading choices, signatures and attachments. Use a link field to connect records, a lookup to display a related value or a rollup to summarize related rows. **View → Inspector** shows details and incoming links. Conditional fields can appear when another field matches a value.
 
 <picture>
@@ -78,13 +136,15 @@ The default workspace is `~/Documents/Rowseed`. It contains `data.db`, `files/` 
 
 ## Automation
 
-Rowseed 2.9.0 bundles a **native Rust MCP server** with 44 tools. You can connect a local AI client without installing Python, uv or Rust. Rowseed keeps control of database writes, revisions and recovery points.
+Rowseed 2.10.0 bundles a **native Rust Model Context Protocol (MCP) server** with 44 tools. You can connect a local AI client without installing Python, uv or Rust. Rowseed keeps control of database writes, revisions and recovery points.
 
 1. Open the workspace you want to use and select **Preferences → AI & MCP → Set up and test**.
 2. Copy the generated configuration into your client. If you are upgrading from 2.8.0, replace the old Rowseed entry that launches uv.
 3. Restart the client with Rowseed open. Ask it to list your collections before making changes.
 
 Try the [two-call collection workflow](tools/README.md#create-a-collection-in-two-calls). Preview the form, saved views and initial records together, then commit the reviewed plan with its one-use token.
+
+See [compact reads and safe view edits](tools/README.md#smaller-reads-and-safe-view-edits) for field selection, byte budgets, Unicode search and sorted pagination.
 
 - **Browser capture** saves links, screenshots and page images from Chrome or Brave on Mac. Start in **Preferences → Browser Capture** and follow the [extension guide](tools/capture/README.md).
 - **Record references** let you point an assistant to specific rows. Select records and choose **Edit → Copy Record References**. Link other databases for read-only lookup under **Preferences → References**.

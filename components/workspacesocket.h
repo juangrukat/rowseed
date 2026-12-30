@@ -20,7 +20,7 @@ signals:
 private:
     struct Preview {
         QString token;
-        QJsonObject request;
+        QByteArray request;
         QDeadlineTimer expires;
     };
     QList<Preview> previews;

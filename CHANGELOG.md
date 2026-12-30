@@ -1,5 +1,13 @@
 CHANGELOG
 
+Version 2.10.0
+==============
+
+- Independent batch inserts can commit after other clients append records. Stale edits and changed matches still fail. Preview storage now reports capacity limits and autonumbers persist across deletions.
+- Select fields, request readable choice labels, cap response sizes and resume sorted views using a cursor.
+- Added Unicode and optional accent-insensitive search, opt-in field indexes, saved-view definitions with revision checks and clearer choice errors.
+- Added isolated seven-client and million-row benchmarks and optional batch timing diagnostics.
+
 Version 2.9.0
 =============
 

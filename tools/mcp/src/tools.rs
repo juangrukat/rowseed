@@ -236,6 +236,9 @@ pub fn run(name: &str, mut a: V) -> Result<V> {
             let s = schema(&cid)?;
             let mut v = view(&s["fields"], &a["view"])?;
             v["replace"] = a["replace"].clone();
+            if let Some(rev) = a.get("revision") {
+                v["revision"] = rev.clone();
+            }
             v["collection_id"] = s["id"].clone();
             v["target"] = s["target"].clone();
             return request(name, v);

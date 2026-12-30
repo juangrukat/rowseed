@@ -94,10 +94,12 @@ async def exercise(client, folder):
     duplicate = folder / "duplicate.jsonl"
     duplicate.write_text('{"Title":"A","Title":"B"}')
     await call("inspect_import", path=str(duplicate), failure="Duplicate JSON")
+    competing = await call("import_records", **data)
     plan = await call("import_records", **data)
     assert plan["inserts"] == 1 and not plan["applied"]
     assert not (await call("list_records", collection_id=cid))["records"]
     saved = await call("import_records", **data, preview_token=plan["preview_token"])
+    await call("commit_preview", preview_token=competing["preview_token"], failure="conflict")
     rid = saved["record_ids"][0]
     await call("import_records", **data, preview_token=plan["preview_token"], failure="conflict")
     first = await call("get_record", collection_id=cid, record_id=rid)
@@ -106,6 +108,36 @@ async def exercise(client, folder):
     assert int(first["values"][keys["Ready"]]) == 1
     assert int(first["values"][keys["State"]]) == 0
     assert (await call("search_workspace", query="Café"))["total"] == 1
+
+    for query, accent, count in [("CAFÉ", False, 1), ("CAFE", False, 0), ("cafe", True, 1), ("cafe\u0301", False, 1)]:
+        options = dict(query=query, accent_insensitive=accent)
+        assert len((await call("search_records", collection_id=cid, **options))["records"]) == count, query
+        assert (await call("search_workspace", **options))["total"] == count
+    compact = await call("search_records", collection_id=cid, query="CAFÉ", fields=["SKU", int(keys["State"])],
+                         include_revision=False, format="compact")
+    assert compact["columns"] == ["id", "SKU", "State"] and compact["rows"] == [[rid, "001", "Open"]], compact
+    short = await call("get_record", collection_id=cid, record_id=rid, fields=["Notes"], max_text_length=4)
+    assert short["text_truncated"] and short["values"] == {"Notes": "Café"} and short["revision"] == first["revision"]
+    await call("get_record", collection_id=cid, record_id=rid, fields=["Missing"], failure="invalid_field")
+    await call("batch_records", collection_id=cid, rows=[{"values":{"State":"Unknown"}}], failure="Done")
+
+    special = await call("insert_record", collection_id=cid,
+                         values={"SKU":"niño 🧪","Notes":"Cafe\u0301 O'Brien" + "x"*100})
+    # Both shortened row bodies fit. Including the envelope forces row two onto the next page.
+    options = dict(collection_id=cid, fields=["Notes"], format="compact", include_revision=False,
+                   max_text_length=72, max_bytes=144)
+    page = await call("list_records", **options)
+    assert page["rows"] == [[rid, first["values"][keys["Notes"]]]] and page["next_after_id"] == rid
+    assert not page.get("text_truncated"), page
+    resumed = await call("list_records", **dict(options, after_id=rid, max_bytes=256))
+    assert resumed["text_truncated"] and resumed["rows"][0][0] == special["id"]
+    await call("insert_record", collection_id=cid, values={keys["SKU"]:"check", keys["State"]:"bad%4"},
+               failure="bad%4. Expected one of Open, Done (2 choices)")
+    for query, count in [("nino",0), ("NIÑO",1), ("CAFÉ O'Brien",1), ("cafe o'brien",1)]:
+        opts = dict(query=query, accent_insensitive=True)
+        assert len((await call("search_records",collection_id=cid,**opts))["records"]) == count, query
+        assert (await call("search_workspace",**opts))["total"] == count, query
+    await call("delete_record",collection_id=cid,record_id=special["id"],revision=special["revision"])
 
     book = Workbook()
     book.active.append(["Code", "Stock", "Notes", "State"])
@@ -182,6 +214,17 @@ async def exercise(client, folder):
     extra = added["added_field_id"]
     changed = await call("modify_field", collection_id=cid, field_id=extra, name="Shelf")
     assert any(field["name"] == "Shelf" for field in changed["fields"])
+    async def indexes():
+        return (await call("query_sql", sql="SELECT name FROM sqlite_master WHERE type='index' AND name GLOB 'rowseed_idx_*'"))["rows"]
+
+    baseline = await indexes()
+    plan = await call("batch_records", collection_id=cid, rows=[{"values": {"SKU":"schema-test"}}])
+    await call("modify_field", collection_id=cid, field_id=extra, indexed=True)
+    await call("commit_preview", preview_token=plan["preview_token"], failure="conflict")
+    assert len(await indexes()) == len(baseline)+1
+    await call("modify_field", collection_id=cid, field_id=extra, indexed=False)
+    assert await indexes() == baseline
+    await call("modify_field", collection_id=cid, field_id=int(keys["SKU"]), indexed=True)
     await call("delete_field", collection_id=cid, field_id=extra)
     one = await call("insert_record", collection_id=cid, values={keys["SKU"]: "temp"})
     two = await call(
@@ -198,6 +241,9 @@ async def exercise(client, folder):
     assert (await call("query_sql", sql="SELECT 1"))["rows"] == [[1]]
     described = await call("describe_collection", collection_id=cid)
     assert described["view_name"] == "v_warehouse"
+    assert len(await indexes()) == len(baseline)+1
+    explain = await call("query_sql", sql="EXPLAIN QUERY PLAN SELECT * FROM v_warehouse WHERE sku='001'")
+    assert "rowseed_idx_" in str(explain["rows"]), explain
     schema_overview = await call("describe_schema", collection_id=cid)
     assert any(c["view_name"] == "v_warehouse" for c in schema_overview["collections"])
     assert any(f["column_name"] == "state" and f["choices"] for f in schema_overview["fields"])
@@ -516,7 +562,7 @@ async def exercise(client, folder):
                 "placement": {"x": 0, "y": 0, "width": 2},
             },
             {"name": "Status", "type": "choice", "choices": ["Read", "Unread"]},
-            {"name": "Year", "type": "number", "strict": True},
+            {"name": "Year", "type": "number", "strict": True, "indexed": True},
         ],
         "views": [view],
     }
@@ -568,10 +614,14 @@ async def exercise(client, folder):
         )
         == 2
     )
+    detail = (await call("list_saved_views", collection_id="Papers", include_definition=True))["views"][0]
+    assert detail["filter"]["rules"] and detail["view"]["mode"] == 2
+    assert (await call("describe_collection", collection_id="Papers"))["fields"][2]["indexed"]
     await call("save_view", collection_id="Papers", view=view, failure="conflict")
     await call(
-        "save_view", collection_id="Papers", view=dict(view, mode="table"), replace=True
+        "save_view", collection_id="Papers", view=dict(view, mode="table"), replace=True, revision=detail["revision"]
     )
+    await call("delete_view", collection_id="Papers", name="Unread", revision=detail["revision"], failure="conflict")
     await call("delete_view", collection_id="Papers", name="Unread")
     assert not (await call("list_saved_views", collection_id="Papers"))["views"]
     stale = await call(
@@ -587,18 +637,6 @@ async def exercise(client, folder):
     )
     await call(
         "commit_preview", preview_token=stale["preview_token"], failure="conflict"
-    )
-    evicted = await call(
-        "batch_records", collection_id="Papers", rows=[{"values": {"Title": "expired"}}]
-    )
-    for i in range(10):
-        await call(
-            "batch_records",
-            collection_id="Papers",
-            rows=[{"values": {"Title": str(i)}}],
-        )
-    await call(
-        "commit_preview", preview_token=evicted["preview_token"], failure="conflict"
     )
     for n in [1000, 1000, 639]:
         plan = await call(
@@ -618,6 +656,16 @@ async def exercise(client, folder):
         )
         == 1
     )
+    for desc in (True, False):
+        await call("save_view", collection_id="Papers", view={"name":"Sorted","sort":"Year","descending":desc}, replace=True)
+        page = await call("list_records", collection_id="Papers", view="Sorted", fields=["Title"], format="compact",
+                          include_revision=False, max_bytes=180)
+        assert len(json.dumps(page, ensure_ascii=False, separators=(",",":")).encode()) <= 180
+        more = await call("list_records", collection_id="Papers", view="Sorted", after_id=page["next_after_id"], limit=3)
+        expected = await call("list_records", collection_id="Papers", view="Sorted", limit=len(page["rows"])+3)
+        assert [r[0] for r in page["rows"]] + [r["id"] for r in more["records"]] == [r["id"] for r in expected["records"]]
+        await call("list_records", collection_id="Papers", view="Sorted", after_id=9999999, failure="conflict")
+    await call("list_records", collection_id="Papers", max_bytes=128, failure="response_too_large")
     import statistics
     import time
 
@@ -729,7 +777,7 @@ async def concurrent_clients(server, client):
         return result.structuredContent
 
     collection = await invoke(client, "create_collection", name="Concurrent",
-                              fields=[{"name": "Title", "type": "text"}])
+                              fields=[{"name": "Title", "type": "text"}, {"name":"Sequence","type":"autonumber","prefix":"R-"}])
     cid = collection["id"]
     key = str(collection["fields"][0]["id"])
     ready = asyncio.Event()
@@ -739,19 +787,109 @@ async def concurrent_clients(server, client):
         nonlocal started
         async with stdio_client(server) as streams, ClientSession(*streams) as session:
             await session.initialize()
+            plan = await invoke(session, "batch_records", collection_id=cid,
+                                rows=[{"values": {"Title": f"{i}-{n}"}} for n in range(10)])
             started += 1
             if started == 7:
                 ready.set()
             await asyncio.wait_for(ready.wait(), 15)
-            for n in range(20):
+            saved = await invoke(session, "commit_preview", preview_token=plan["preview_token"], verbose=True)
+            assert len(saved["generated_values"]) == 10
+            for n in range(10,20):
                 await invoke(session, "insert_record", collection_id=cid, values={key: f"{i}-{n}"})
 
     await asyncio.gather(*(writer(i) for i in range(7)))
     rows = await invoke(client, "query_view", view_name=collection["view_name"], limit=200)
     assert rows["count"] == 140
     assert {r["title"] for r in rows["rows"]} == {f"{i}-{n}" for i in range(7) for n in range(20)}
+    assert {r["sequence"] for r in rows["rows"]} == {f"R-{i:04}" for i in range(1,141)}
+    highest = next(r for r in rows["rows"] if r["sequence"]=="R-0140")
+    originals = await invoke(client,"list_records",collection_id=cid,offset=100)
+    last = next(r for r in originals["records"] if r["values"][key]==highest["title"])
+    await invoke(client,"delete_record",collection_id=cid,record_id=last["id"],revision=last["revision"])
+    # Every writer must finish previewing before the first commit in each round.
+    bulk = await invoke(client, "create_collection", name="Parallel",
+                        fields=[{"name":"Title","type":"text"}])
+    barriers = [asyncio.Event() for _ in range(10)]
+    counts = [0]*10
+
+    async def append(i):
+        async with stdio_client(server) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            for n in range(10):
+                plan = await invoke(session, "batch_records",collection_id=bulk["id"],
+                                    rows=[{"values":{"Title":f"{i}-{n}-{k}"}} for k in range(500)])
+                counts[n] += 1
+                if counts[n] == 7:
+                    barriers[n].set()
+                await asyncio.wait_for(barriers[n].wait(), 20)
+                result = await invoke(session, "commit_preview", preview_token=plan["preview_token"])
+                assert result["inserts"] == 500
+
+    await asyncio.gather(*(append(i) for i in range(7)))
+    totals = await invoke(client,"query_sql",sql="SELECT count(*),count(distinct title) FROM v_parallel")
+    assert totals["rows"] == [[35000,35000]]
+    await invoke(client,"delete_collection",collection_id=bulk["id"])
+    print("Seven clients committed 70 overlapping batches, 35000 distinct titles, zero retries",flush=True)
+
+    long_rows = [{"values":{"Title":f"item-{i} "+"x"*600}} for i in range(50)]
+    preview = await invoke(client,"batch_records",collection_id=cid,rows=long_rows)
+    await invoke(client,"commit_preview",preview_token=preview["preview_token"])
+    read = dict(collection_id=cid,query="item-")
+    raw = await invoke(client,"search_records",**read)
+    small = await invoke(client,"search_records",**read,fields=["Title"],format="compact",
+                         max_text_length=32,include_revision=False)
+    assert len(raw["records"]) == len(small["rows"]) == 50 and small["text_truncated"]
+    sizes = [len(json.dumps(x,separators=(",",":")).encode()) for x in (raw,small)]
+    assert sizes[1] < sizes[0]/10
+    print("50-row JSON result bytes, full and compact",*sizes,flush=True)
+    staged = []
+    for i in range(65):
+        response = await client.call_tool("batch_records", {"collection_id":cid,"rows":[{"values":{"Title":str(i)}}]})
+        if response.isError:
+            assert "preview_capacity_exceeded" in response.content[0].text
+            break
+        staged.append(response.structuredContent["preview_token"])
+    assert 14 <= len(staged) <= 64
+    added = await invoke(client,"commit_preview",preview_token=staged[0],verbose=True)
+    assert "R-0191" in added["generated_values"][0]["values"].values()
     await invoke(client, "delete_collection", collection_id=cid)
     print("Seven concurrent writers verified, 140 unique rows", flush=True)
+
+
+async def stress(client):
+    """Optional isolated million-row benchmark, including preview and commit."""
+    import statistics
+    import time
+
+    async def call(tool, **args):
+        response = await client.call_tool(tool, args)
+        assert not response.isError, response.content
+        return response.structuredContent
+
+    await client.initialize()
+    collection = await call("create_collection", name="Stress", fields=[
+        {"name":"Title","type":"text"}, {"name":"Rank","type":"number"},
+        {"name":"Stage","type":"choice","choices":["New","Done"]}])
+    cid = collection["id"]
+    await call("save_view",collection_id=cid,view={"name":"New","sort":"Rank","descending":True,
+                                                 "rules":[{"field":"Stage","value":"New"}]})
+    times = []
+    for batch in range(1000):
+        rows = [{"values":{"Title":f"Paper {i}","Rank":i,"Stage":i%2}}
+                for i in range(batch*1000,(batch+1)*1000)]
+        start = time.perf_counter()
+        plan = await call("batch_records",collection_id=cid,rows=rows)
+        result = await call("commit_preview",preview_token=plan["preview_token"])
+        times.append((time.perf_counter()-start)*1000)
+        assert result["inserts"] == 1000
+        if (batch+1)%100 == 0:
+            print(f"Stress {batch+1}k last 100 batches {sum(times[-100:])/1000:.2f}s",flush=True)
+    print(f"Stress median {statistics.median(times):.2f} ms p95 {sorted(times)[949]:.2f} ms "
+          f"max {max(times):.2f} ms >100 ms {sum(t>100 for t in times)}",flush=True)
+    totals = await call("query_sql",sql="SELECT count(*),sum(rank),count(distinct title) FROM v_stress")
+    assert totals["rows"] == [[1000000,499999500000,1000000]], totals
+    await call("delete_collection",collection_id=cid)
 
 
 async def main():
@@ -765,6 +903,9 @@ async def main():
     server = StdioServerParameters(**config, env=dict(os.environ, PATH="/nonexistent"))
     with tempfile.TemporaryDirectory() as tmp:
         async with stdio_client(server) as (read, write), ClientSession(read, write) as client:
+            if os.getenv("ROWSEED_MILLION_TEST") and not os.getenv("ROWSEED_TEST_PREFERENCES"):
+                await stress(client)
+                return
             await exercise(client, Path(tmp))
             if not os.getenv("ROWSEED_TEST_PREFERENCES") and os.getenv("ROWSEED_REQUIRE_DIRECT"):
                 await concurrent_clients(server, client)

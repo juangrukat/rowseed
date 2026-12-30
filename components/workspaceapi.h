@@ -16,6 +16,10 @@ public:
 
     static QMap<int, QVariant> derivedValues(int collectionId, int recordId);
     static Reply execute(const QJsonObject &request);
+
+private:
+    friend class WorkspaceSocket;
+    static Reply executeRequest(const QJsonObject &request, bool singleUsePreview);
 };
 
 #endif

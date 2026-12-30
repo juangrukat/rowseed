@@ -16,7 +16,7 @@
 // Static variables initialization
 //-----------------------------------------------------------------------------
 
-QString DefinitionHolder::VERSION = "2.9.0";
+QString DefinitionHolder::VERSION = "2.10.0";
 QString DefinitionHolder::NAME = "Rowseed";
 QString DefinitionHolder::SETTINGS_NAME = "Rowseed";
 QString DefinitionHolder::COMPANY = "Rowseed";
@@ -25,7 +25,7 @@ QString DefinitionHolder::UPDATE_URL = "";
 QString DefinitionHolder::DOWNLOAD_URL = "";
 QString DefinitionHolder::HELP_URL = "";
 QString DefinitionHolder::DONATE_URL = "";
-int DefinitionHolder::SOFTWARE_BUILD = 13;
+int DefinitionHolder::SOFTWARE_BUILD = 14;
 int DefinitionHolder::DATABASE_VERSION = 4;
 bool DefinitionHolder::APP_STORE = false;
 bool DefinitionHolder::APPIMAGE_LINUX = false;

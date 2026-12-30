@@ -377,9 +377,27 @@ pub fn convert(f: &V, v: &V) -> Result<V> {
                     ensure!(hits.next().is_none(), "Ambiguous choice");
                     i
                 } else {
-                    p.parse::<usize>().context("Invalid choice")?
+                    p.parse::<usize>()
+                        .ok()
+                        .filter(|i| *i < choices.len())
+                        .with_context(|| {
+                            let options = choices
+                                .iter()
+                                .take(12)
+                                .map(V::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let more = if choices.len() > 12 {
+                                format!(" ({} total)", choices.len())
+                            } else {
+                                String::new()
+                            };
+                            format!(
+                                "Invalid choice {p:?} for {}. Expected {options}{more}",
+                                f["name"]
+                            )
+                        })?
                 };
-                ensure!(idx < choices.len(), "Invalid choice");
                 if !multi {
                     return Ok(j!(idx));
                 }

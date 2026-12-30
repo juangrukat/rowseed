@@ -8,6 +8,8 @@
 
 #include <QRegularExpression>
 #include "metadataengine.h"
+#include "../utils/metadatapropertiesparser.h"
+#include <QSqlDriver>
 #include "collectionpreferences.h"
 #include "databasemanager.h"
 #include "schemaviews.h"
@@ -765,6 +767,15 @@ int MetadataEngine::stableFieldId(int collectionId, int column) const
     return query.exec() && query.next() ? query.value(0).toInt() : 0;
 }
 
+static bool fieldIndex(const QSqlDatabase &db, const QString &table, int column, bool enabled)
+{
+    const auto quote = [&](const QString &id){return db.driver()->escapeIdentifier(id,QSqlDriver::TableName);};
+    const auto index = quote("rowseed_idx_" + table + "_" + QString::number(column));
+    QSqlQuery q(db);
+    if (!enabled) return q.exec("DROP INDEX IF EXISTS " + index);
+    return q.exec(QString("CREATE INDEX IF NOT EXISTS %1 ON %2(\"%3\")").arg(index,quote(table)).arg(column));
+}
+
 bool MetadataEngine::appendField(const QSqlDatabase &db, const QString &table, int field,
                                  const FieldDefinition &definition)
 {
@@ -795,10 +806,10 @@ bool MetadataEngine::appendField(const QSqlDatabase &db, const QString &table, i
         if (!query.exec())
             return false;
     }
-    return true;
+    return MetadataPropertiesParser(definition.edit).getValue("indexed")!="1" || fieldIndex(db,table,field,true);
 }
 
-void MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
+bool MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
                                  const QString &displayProperties,
                                  const QString &editProperties,
                                  const QString &triggerProperties,
@@ -810,39 +821,46 @@ void MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
     QString tableName = getTableName(collectionId);
     QString metadataTable = tableName + "_metadata";
 
+    const bool indexed = MetadataPropertiesParser(editProperties).getValue("indexed")=="1";
+    const bool changeIndex = indexed != (MetadataPropertiesParser(
+        getFieldProperties(EditProperty,fieldId,collectionId)).getValue("indexed")=="1");
+    if (changeIndex && !indexed) emit finishingReadsForSchemaChange();
+
     //start transaction to speed up writes
-    db.transaction();
+    if (!db.transaction()) return false;
+    const auto fail = [&db]{db.rollback();return false;};
 
     //update field name
     query.prepare(QString("UPDATE '%1' SET value=:fieldName WHERE key=:columnKey")
                          .arg(metadataTable));
     query.bindValue(":fieldName", fieldName);
     query.bindValue(":columnKey", QString("col%1_name").arg(fieldId));
-    query.exec();
+    if (!query.exec()) return fail();
 
     //update display properties
     query.prepare(QString("UPDATE '%1' SET value=:properties WHERE key=:columnKey")
                          .arg(metadataTable));
     query.bindValue(":properties", displayProperties);
     query.bindValue(":columnKey", QString("col%1_display").arg(fieldId));
-    query.exec();
+    if (!query.exec()) return fail();
 
     //update edit properties
     query.prepare(QString("UPDATE '%1' SET value=:properties WHERE key=:columnKey")
                          .arg(metadataTable));
     query.bindValue(":properties", editProperties);
     query.bindValue(":columnKey", QString("col%1_edit").arg(fieldId));
-    query.exec();
+    if (!query.exec()) return fail();
 
     //update trigger properties
     query.prepare(QString("UPDATE '%1' SET value=:properties WHERE key=:columnKey")
                          .arg(metadataTable));
     query.bindValue(":properties", triggerProperties);
     query.bindValue(":columnKey", QString("col%1_trigger").arg(fieldId));
-    query.exec();
+    if (!query.exec()) return fail();
 
     //commit transaction
-    db.commit();
+    if ((changeIndex && !fieldIndex(db,tableName,fieldId,indexed))
+        || !db.commit()) return fail();
     SchemaViews::sync(db);
 
     //update cached metadata
@@ -851,6 +869,7 @@ void MetadataEngine::modifyField(const int &fieldId, const QString &fieldName,
     //notify the change
     if (collectionId == m_currentCollectionId)
         emit currentCollectionChanged();
+    return true;
 }
 
 bool MetadataEngine::deleteField(const int fieldId, int collectionId)
@@ -962,6 +981,12 @@ bool MetadataEngine::deleteField(const int fieldId, int collectionId)
     if (!query.exec(QString("DELETE FROM '%1' WHERE key='del_me'").arg(metadataTable)))
         return fail();
 
+    // SQLite discarded the secondary indexes when the table was rebuilt.
+    for (int col=1; col<fieldCount-1; ++col) {
+        const auto edit=getFieldProperties(EditProperty,col,collectionId);
+        if (MetadataPropertiesParser(edit).getValue("indexed")=="1" && !fieldIndex(db,tableName,col,true))
+            return fail();
+    }
     //commit transaction
     if (!db.commit())
         return fail();

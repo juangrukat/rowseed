@@ -13,4 +13,4 @@ temp="$(mktemp -d /tmp/rowseed-mcp-XXXXXXXX)"
 trap 'rm -rf "$temp"' EXIT
 mkdir "$temp/codex"
 CODEX_HOME="$temp/codex" HOME="$temp" TMPDIR="$temp" QT_QPA_PLATFORM=offscreen ROWSEED_TEST_PYTHON="$client" \
-    ROWSEED_TEST_MCP="$binary" "$gui" testMcp
+    ROWSEED_TEST_MCP="$binary" "$gui" testMcp -maxwarnings 0

@@ -393,6 +393,12 @@ void DatabaseManagerTest::testBatchAutomation()
     QVERIFY(call("delete_collection",{{"collection_id",id}}).contains("error"));
     QCOMPARE(records().size(), 2);
     QVERIFY(guard.exec("DROP TRIGGER prevent_delete"));
+    QJsonObject append{{"collection_id",id},{"rows",QJsonArray{row("standalone","5")}}};
+    const auto fingerprint = call("preview_batch",append).value("result").toObject().value("preview_token");
+    append.insert("preview_token",fingerprint);
+    QVERIFY(call("apply_batch",append).contains("result"));
+    QVERIFY(call("apply_batch",append).contains("error"));
+    QCOMPARE(records().size(),3);
     QVERIFY(call("delete_collection",{{"collection_id",id}}).contains("result"));
     QVERIFY(call("describe_collection",{{"collection_id",id}}).contains("error"));
 }

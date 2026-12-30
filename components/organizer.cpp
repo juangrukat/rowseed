@@ -1,3 +1,4 @@
+#include "../utils/searchtext.h"
 #include "organizer.h"
 #include <algorithm>
 #include "collectionpreferences.h"
@@ -231,7 +232,7 @@ bool refreshCollections(QSqlDatabase db, const QString &before, QString &error)
                 if (old.search == row.search) continue;
             }
             replace.bindValue(0,key);
-            replace.bindValue(1,row.search.toCaseFolded());
+            replace.bindValue(1,row.search.normalized(QString::NormalizationForm_C).toCaseFolded());
             if (!replace.exec()) { index.rollback(); return false; }
         }
         while (next < positions.size()) {
@@ -284,7 +285,7 @@ void buildIndex(quint64 generation, int next)
     timer.start();
     do {
         q.bindValue(0,documentId(cache.rows.at(next)));
-        q.bindValue(1,cache.rows.at(next).search.toCaseFolded());
+        q.bindValue(1,cache.rows.at(next).search.normalized(QString::NormalizationForm_C).toCaseFolded());
         if (!q.exec()) {
             db.rollback();
             return;
@@ -335,17 +336,23 @@ QList<Record> read(QString &error)
     return rows;
 }
 
-QList<int> matching(const QList<Record> &rows, const QString &term)
+QList<int> matching(const QList<Record> &rows, const QString &term, bool accents)
 {
     QList<int> hits;
-    if (rows.size() >= 2000 && term.size() >= 3 && !term.contains(QChar::Null)
+    const auto folded=term.normalized(QString::NormalizationForm_C).toCaseFolded();
+    const QRegularExpression matcher(SearchText::pattern(term,accents));
+    const auto matches = [&](const QString &value) {
+        return accents ? matcher.match(value).hasMatch()
+                       : value.normalized(QString::NormalizationForm_C).toCaseFolded().contains(folded);
+    };
+    if (!accents && rows.size() >= 2000 && folded.size() >= 3 && !term.contains(QChar::Null)
         && rows.constData() == cache.rows.constData() && cache.driver) {
-        if (cache.indexed && term.toUcs4().size() >= 3) {
+        if (cache.indexed && folded.toUcs4().size() >= 3) {
             QSqlQuery q(QSqlDatabase::database(indexConnection));
             q.prepare("SELECT rowid FROM terms WHERE body MATCH ? ORDER BY rowid");
             // A short interior phrase avoids intersecting long runs of common
             // prefix/suffix trigrams. Check the full literal against each candidate.
-            QString candidate = term.toCaseFolded();
+            QString candidate = folded;
             const auto scalars = candidate.toUcs4();
             if (scalars.size() > 10)
                 candidate = QString::fromUcs4(scalars.constData()+(scalars.size()-6)/2,6);
@@ -355,7 +362,7 @@ QList<int> matching(const QList<Record> &rows, const QString &term)
                     const auto key = q.value(0).toLongLong();
                     const auto hit = std::lower_bound(rows.cbegin(),rows.cend(),key,
                         [](const Record &row,qint64 id) { return documentId(row) < id; });
-                    if (hit != rows.cend() && documentId(*hit) == key && hit->search.contains(term,Qt::CaseInsensitive))
+                    if (hit != rows.cend() && documentId(*hit) == key && matches(hit->search))
                         hits << int(hit-rows.cbegin());
                 }
                 if (!q.lastError().isValid()) return hits;
@@ -364,7 +371,7 @@ QList<int> matching(const QList<Record> &rows, const QString &term)
         }
     }
     for (int i = 0; i < rows.size(); ++i)
-        if (rows.at(i).search.contains(term, Qt::CaseInsensitive)) hits << i;
+        if (matches(rows.at(i).search)) hits << i;
     return hits;
 }
 

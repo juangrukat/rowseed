@@ -51,6 +51,9 @@
         "limit": {
           "default": 50,
           "type": "integer"
+        },
+        "accent_insensitive": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -94,6 +97,38 @@
         },
         "record_id": {
           "type": "integer"
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "readable"
+          ],
+          "type": "string"
+        },
+        "include_revision": {
+          "type": "boolean"
+        },
+        "max_text_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 128
         }
       },
       "required": [
@@ -959,6 +994,9 @@
         "replace": {
           "default": false,
           "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
         }
       },
       "required": [
@@ -986,6 +1024,9 @@
           "title": "Collection Id"
         },
         "name": {
+          "type": "string"
+        },
+        "revision": {
           "type": "string"
         }
       },
@@ -1344,6 +1385,9 @@
                 }
               ],
               "default": null
+            },
+            "indexed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -1625,6 +1669,9 @@
             }
           ],
           "title": "Collection Id"
+        },
+        "include_definition": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2082,6 +2129,9 @@
                 }
               ],
               "default": null
+            },
+            "indexed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -2538,6 +2588,9 @@
                 }
               ],
               "default": null
+            },
+            "indexed": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -2747,6 +2800,9 @@
           ],
           "default": null,
           "title": "Revision"
+        },
+        "indexed": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2807,7 +2863,7 @@
   },
   {
     "name": "list_records",
-    "description": "Read up to 100 records. Pass next_after_id as after_id for the next page without a view or offset.",
+    "description": "Read up to 100 records. Resume with next_after_id even with a sorted view. Omit offset.",
     "inputSchema": {
       "properties": {
         "collection_id": {
@@ -2852,6 +2908,41 @@
           ],
           "default": null,
           "title": "After Id"
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "readable"
+          ],
+          "type": "string"
+        },
+        "include_revision": {
+          "type": "boolean"
+        },
+        "max_text_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 128
+        },
+        "accent_insensitive": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -2899,6 +2990,41 @@
           ],
           "default": null,
           "title": "After Id"
+        },
+        "accent_insensitive": {
+          "type": "boolean"
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "format": {
+          "enum": [
+            "compact",
+            "readable"
+          ],
+          "type": "string"
+        },
+        "include_revision": {
+          "type": "boolean"
+        },
+        "max_text_length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 128
         }
       },
       "required": [

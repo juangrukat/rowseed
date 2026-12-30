@@ -917,7 +917,7 @@ void GuiSmokeTest::testMcp()
         // Use a live event loop so polling sleeps do not dominate local socket timings.
         QEventLoop loop;
         connect(&process,&QProcess::finished,&loop,&QEventLoop::quit);
-        QTimer::singleShot(120000,&loop,&QEventLoop::quit);
+        QTimer::singleShot(qEnvironmentVariableIsSet("ROWSEED_MILLION_TEST") ? 600000 : 120000,&loop,&QEventLoop::quit);
         if (process.state()!=QProcess::NotRunning) loop.exec();
         QCOMPARE(process.state(),QProcess::NotRunning);
         QCOMPARE(process.exitCode(), 0);

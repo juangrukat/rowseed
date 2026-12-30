@@ -291,6 +291,7 @@ void DatabaseManager::openDatabase()
     QSqlDatabase database = QSqlDatabase::addDatabase("QSQLITE", "main");
     database.setDatabaseName(m_databasePath);
 
+    database.setConnectOptions("QSQLITE_ENABLE_REGEXP;QSQLITE_ENABLE_NON_ASCII_CASE_FOLDING");
     bool open = database.open();
 
     if (!open) {

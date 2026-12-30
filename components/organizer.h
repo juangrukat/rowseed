@@ -18,7 +18,7 @@ struct Record {
 
 QList<Record> read(QString &error);
 bool searchIndexReady();
-QList<int> matching(const QList<Record> &rows, const QString &term);
+QList<int> matching(const QList<Record> &rows, const QString &term, bool accents=false);
 QString editTags(const QList<Record> &records, QString remove, QString add, QList<Record> *undo = nullptr);
 QString undoTags(const QList<Record> &rows);
 QString move(const Record &record, const QString &choice);

@@ -10,6 +10,8 @@
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QDebug>
 
 #include <cstdio>
 
@@ -120,8 +122,12 @@ WorkspaceSocket::WorkspaceSocket(QObject *parent)
                         emit preparingWrite();
                     reply = dispatch(object);
                 }
+                QElapsedTimer refresh;
+                refresh.start();
                 if (reply.changedCollection || reply.collectionListChanged)
                     emit workspaceChanged(reply.changedCollection, reply.collectionListChanged);
+                if (reply.changedCollection && qEnvironmentVariableIsSet("ROWSEED_BATCH_TIMING"))
+                    qInfo() << "workspace refresh us" << refresh.nsecsElapsed()/1000;
                 connection->write(replyBytes(reply.body));
                 connection->disconnectFromServer();
             });
@@ -137,10 +143,10 @@ WorkspaceApi::Reply WorkspaceSocket::dispatch(QJsonObject request)
         return WorkspaceApi::execute(request);
     const auto token = args.value("preview_token").toString();
     while (!previews.isEmpty() && previews.first().expires.hasExpired()) previews.removeFirst();
-    if (method=="commit_preview" || (method=="apply_batch" && token.startsWith("plan-"))) {
+    if (method=="commit_preview" || method=="apply_batch") {
         for (int i=0; i<previews.size(); ++i) {
             if (previews.at(i).token!=token) continue;
-            auto staged = previews.at(i).request;
+            auto staged = QJsonDocument::fromJson(previews.at(i).request).object();
             if (method=="apply_batch") {
                 auto original = staged.value("params").toObject();
                 original.remove("preview_token");
@@ -148,10 +154,11 @@ WorkspaceApi::Reply WorkspaceSocket::dispatch(QJsonObject request)
                 if (staged.value("method")!="apply_batch" || args!=original) break;
             }
             previews.removeAt(i); // A lost reply must never cause a second insert.
-            auto reply = WorkspaceApi::execute(staged);
+            auto reply = WorkspaceApi::executeRequest(staged,true);
             if (method=="commit_preview" && !args.value("verbose").toBool() && reply.body.contains("result")) {
                 auto summary = reply.body.value("result").toObject();
                 summary.remove("record_ids");
+                summary.remove("generated_values");
                 reply.body.insert("result",summary);
             }
             return reply;
@@ -159,7 +166,7 @@ WorkspaceApi::Reply WorkspaceSocket::dispatch(QJsonObject request)
         return {{{"error",QJsonObject{{"code","conflict"},{"message","Preview expired, changed or used. Check records before previewing again."}}}}};
     }
     if (method=="apply_spec") return {transportError("Use preview_spec and commit_preview.")};
-    auto reply = WorkspaceApi::execute(request);
+    auto reply = WorkspaceApi::executeRequest(request,method=="preview_batch");
     if ((method=="preview_batch" || method=="preview_spec") && reply.body.contains("result")) {
         const bool batch = method=="preview_batch";
         auto summary = reply.body.value("result").toObject();
@@ -168,8 +175,13 @@ WorkspaceApi::Reply WorkspaceSocket::dispatch(QJsonObject request)
         request.insert("method",batch ? "apply_batch" : "apply_spec");
         request.insert("params",args);
         const QString handle = "plan-"+QUuid::createUuid().toString(QUuid::Id128);
-        if (previews.size()>=10) previews.removeFirst();
-        previews.append(Preview{handle,request,QDeadlineTimer(600000)});
+        const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+        qint64 used = bytes.size();
+        for (const auto &preview : previews) used += preview.request.size();
+        if (previews.size() >= 64 || used > 32 * 1024 * 1024)
+            return {{{"error", QJsonObject{{"code","preview_capacity_exceeded"},
+                {"message","Commit pending previews or wait for expiry before retrying."}}}}};
+        previews.append(Preview{handle,bytes,QDeadlineTimer(600000)});
         summary.insert("preview_token",handle);
         reply.body.insert("result",summary);
     }

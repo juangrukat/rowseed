@@ -19,6 +19,9 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QDebug>
+#include "../utils/autonumber.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -194,6 +197,7 @@ QJsonObject describe(const Collection &collection)
         MetadataPropertiesParser rules(edit);
         if (!collection.masked.contains(column) && !rules.getValue("defaultValue").isEmpty())
             field.insert("default", rules.getValue("defaultValue"));
+        field.insert("indexed",rules.getValue("indexed")=="1");
         if (rules.getValue("autoInc") == "1")
             field.insert("auto_increment", true);
         if (type == Field::TextType) {
@@ -430,6 +434,10 @@ QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &res
         if (!f.isEmpty())
             display += "formula:" + f + ";";
     }
+    if (field.value("indexed").toBool()) {
+        if (type=="secret") return "Masked fields cannot be indexed.";
+        edit += "indexed:1;";
+    }
     if (field.value("strict").toBool())
         edit += "strict:1;";
     if (field.value("required").toBool())
@@ -634,7 +642,13 @@ Reply modifyField(const QSqlDatabase &db, const Collection &collection, const QJ
         edit = replaceProperty(edit, "noEmpty", requiredVal ? "1" : "");
     }
 
-    metadata.modifyField(column, name, display, edit, trigger, collection.id);
+    if (args.contains("indexed")) {
+        if (!args.value("indexed").isBool() || (args.value("indexed").toBool() && collection.masked.contains(column)))
+            return error("invalid_field","Choose an unmasked field to index.");
+        edit = replaceProperty(edit,"indexed",args.value("indexed").toBool() ? "1" : "");
+    }
+    if (!metadata.modifyField(column, name, display, edit, trigger, collection.id))
+        return error("storage_error","Could not update field or index.");
     return result(describe(readCollection(db, collection.id)), collection.id);
 }
 
@@ -718,37 +732,164 @@ QJsonObject readRecord(const Collection &collection, const QSqlQuery &row, bool 
     return {{"id", row.value(0).toInt()}, {"values", values}, {"revision", token}};
 }
 
+// Preserve the original record shape unless a caller requests a projection.
+Reply project(const Collection &collection, const QJsonObject &args, QJsonObject page, bool single=false)
+{
+    if (!args.contains("fields") && !args.contains("format") && !args.contains("include_revision")
+        && !args.contains("max_text_length") && !args.contains("max_bytes")) return result(page);
+    const bool compact = args.value("format")=="compact";
+    const bool revisions = args.value("include_revision").toBool(true);
+    const auto maxChars = args.value("max_text_length").toInt(-1);
+    const int budget = args.value("max_bytes").toInt(INT_MAX);
+    auto &meta = MetadataEngine::getInstance();
+    struct Column { QString key, name; QMap<QString,QString> labels; bool multi; };
+    QList<Column> fields;
+    QJsonArray columns{"id"};
+    QSet<QString> selected;
+    auto requested = args.value("fields").toArray();
+    if (!args.contains("fields"))
+        for (int id : collection.columns.keys()) requested.append(id);
+    for (const auto &key : requested) {
+        int id = key.toInt();
+        if (key.isString()) {
+            for (auto it=collection.columns.cbegin(); it!=collection.columns.cend(); ++it)
+                if (!meta.getFieldName(it.value(),collection.id).compare(key.toString(),Qt::CaseInsensitive)) {
+                    if (id) return error("invalid_field","Ambiguous field name. Use a field ID.");
+                    id=it.key();
+                }
+        }
+        if (!collection.columns.contains(id)) return error("invalid_field","Unknown projected field.");
+        const int col = collection.columns.value(id);
+        const auto name = meta.getFieldName(col,collection.id);
+        if (selected.contains(name)) return error("invalid_field","Duplicate projected field.");
+        const auto display = meta.getFieldProperties(MetadataEngine::DisplayProperty,col,collection.id);
+        fields.append(Column{QString::number(id),name, CascadeChoices::labels(display),
+                             MetadataPropertiesParser(display).getValue("multiSelect")=="1"});
+        selected.insert(name);
+        columns.append(name);
+    }
+    if (revisions) columns.append("revision");
+    const auto source = single ? QJsonArray{page} : page.take("records").toArray();
+    if (single) page = {};
+    if (compact) page.insert("columns",columns);
+    QJsonArray output;
+    // Budget trimming only removes a suffix, so one position covers every retained prefix.
+    qsizetype firstShortened = -1;
+    int last = 0;
+    qint64 used = 0;
+    for (const auto &item : source) {
+        const auto row = item.toObject();
+        const auto values = row.value("values").toObject();
+        QJsonArray cells{row.value("id")};
+        QJsonObject named;
+        bool shortened = false;
+        for (const auto &field : fields) {
+            auto value = values.value(field.key);
+            if (!field.labels.isEmpty() && !value.isNull()) {
+                const auto raw = value.toVariant().toString();
+                if (field.multi) {
+                    QJsonArray labels;
+                    for (const auto &part : raw.split(',',Qt::SkipEmptyParts))
+                        labels.append(field.labels.value(part,part));
+                    value = labels;
+                } else value = field.labels.value(raw,raw);
+            } else if (value.isString() && maxChars>=0 && value.toString().size()>maxChars) {
+                const auto chars = value.toString().toUcs4();
+                if (chars.size()>maxChars) {
+                    value = QString::fromUcs4(chars.constData(),maxChars);
+                    shortened = true;
+                }
+            }
+            if (compact) cells.append(value);
+            else named.insert(field.name,value);
+        }
+        QJsonObject record{{"id",row.value("id")},{"values",named}};
+        if (revisions) {
+            cells.append(row.value("revision"));
+            record.insert("revision",row.value("revision"));
+        }
+        const QJsonValue entry = compact ? QJsonValue(cells) : QJsonValue(record);
+        if (budget!=INT_MAX) {
+            used += QJsonDocument(QJsonArray{entry}).toJson(QJsonDocument::Compact).size()-1;
+            if (used>budget) break;
+        }
+        if (shortened && firstShortened < 0) firstShortened = output.size();
+        output.append(entry);
+        last=row.value("id").toInt();
+    }
+    while (!output.isEmpty() || source.isEmpty()) {
+        if (firstShortened >= 0 && firstShortened < output.size()) page.insert("text_truncated",true);
+        else page.remove("text_truncated");
+        if (single && !compact) {
+            const auto record=output.first().toObject();
+            for (auto it=record.begin(); it!=record.end(); ++it) page.insert(it.key(),it.value());
+        } else page.insert(compact ? "rows" : "records",output);
+        if (output.size()<source.size()) page.insert("next_after_id",last);
+        if (budget==INT_MAX || QJsonDocument(page).toJson(QJsonDocument::Compact).size()<=budget)
+            return result(page);
+        if (output.size()<=1) break;
+        output.removeLast();
+        last=source.at(output.size()-1).toObject().value("id").toInt();
+    }
+    return error("response_too_large","Increase max_bytes or request fewer fields or shorter text.");
+}
+
 Reply records(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
 {
     const int offset = qMax(0, args.value("offset").toInt());
     const int limit = qBound(1, args.value("limit").toInt(50), 100);
     QString where, order = "_id";
-    if (args.contains("after_id")) {
-        const int after = args.value("after_id").toInt(-1);
-        if (after < 0 || offset || args.contains("view"))
-            return error("invalid_input", "Use after_id with the default order and no offset.");
-        where = QString(" WHERE _id > %1").arg(after);
-    }
+    int sort = 0;
+    bool descending = false;
     if (args.contains("view")) {
         const auto view = CollectionPreferences::load(collection.id, "search", args.value("view").toString());
         if (!view.value("query").isString())
             return error("not_found", "Choose a view from list_saved_views.");
         const auto filter = StandardModel::searchFilter(collection.id, view.value("query").toString(),
-                                                        view.value("literal").toBool());
+                                                        view.value("literal").toBool(),args.value("accent_insensitive").toBool());
         if (!filter.isEmpty())
             where = " WHERE (" + filter + ")";
-        const int sort = view.value("sort").toInt(0);
+        sort = view.value("sort").toInt(0);
         if (sort > 0) {
-            if (!collection.columns.values().contains(sort))
+            if (!collection.columns.values().contains(sort) || collection.masked.contains(sort))
                 return error("invalid_view", "The saved sort field no longer exists.");
             order = QString("\"%1\"").arg(sort);
         }
-        order += view.value("descending").toBool() ? " DESC" : " ASC";
+        descending = view.value("descending").toBool();
+        order += descending ? " DESC" : " ASC";
         if (sort > 0)
             order += ", _id";
     }
+    QVariantList binds;
+    if (args.contains("after_id")) {
+        const int after = args.value("after_id").toInt(-1);
+        if (after<0 || offset) return error("invalid_input","Use after_id without an offset.");
+        if (after) {
+            QString predicate = descending ? "_id < ?" : "_id > ?";
+            if (sort) {
+                const auto col = QString("\"%1\"").arg(sort);
+                QSqlQuery anchor(db);
+                anchor.prepare("SELECT "+col+" FROM "+collection.table+" WHERE _id=?");
+                anchor.addBindValue(after);
+                if (!anchor.exec() || !anchor.next()) return error("conflict","Cursor row removed. Restart pagination.");
+                if (anchor.isNull(0)) {
+                    predicate = col+" IS NULL AND _id > ?";
+                    if (!descending) predicate += " OR "+col+" IS NOT NULL";
+                } else if (descending) {
+                    predicate = col+" < ? OR "+col+" IS NULL OR ("+col+" = ? AND _id > ?)";
+                    binds << anchor.value(0) << anchor.value(0);
+                } else {
+                    predicate = "("+col+",_id) > (?,?)";
+                    binds << anchor.value(0);
+                }
+            }
+            binds << after;
+            where += (where.isEmpty() ? " WHERE (" : " AND (") + predicate + ")";
+        }
+    }
     QSqlQuery rows(db);
     rows.prepare(QString("SELECT * FROM %1%2 ORDER BY %3 LIMIT ? OFFSET ?").arg(collection.table, where, order));
+    for (const auto &bind : binds) rows.addBindValue(bind);
     rows.addBindValue(limit);
     rows.addBindValue(offset);
     if (!rows.exec())
@@ -757,9 +898,9 @@ Reply records(const QSqlDatabase &db, const Collection &collection, const QJsonO
     while (rows.next())
         records.append(readRecord(collection, rows, true));
     QJsonObject page{{"records", records}, {"offset", offset}, {"limit", limit}};
-    if (!args.contains("view") && records.size() == limit)
+    if (records.size() == limit)
         page.insert("next_after_id", records.last().toObject().value("id"));
-    return result(page);
+    return project(collection,args,page);
 }
 
 // Read schema metadata once per operation, including for a thousand-row import.
@@ -911,7 +1052,7 @@ bool recalculate(QSqlDatabase db, const Collection &collection, const WriteField
 
 Reply writeRow(QSqlDatabase db, const Collection &collection, const WriteFields &fields,
                const QJsonObject &args, bool update,
-               QJsonObject *previous = nullptr)
+               QJsonObject *previous = nullptr, AutoNumbers *batchNumbers = nullptr)
 {
     const int id = args.value("record_id").toInt();
     if (!args.value("values").isObject())
@@ -960,6 +1101,7 @@ Reply writeRow(QSqlDatabase db, const Collection &collection, const WriteFields 
                 continue;
             }
             value = values.value(key).toVariant();
+            if (supplied && field.autoIncrement && batchNumbers) batchNumbers->invalidate(it.key());
             // ID-only MCP writes can resolve labels here without a schema round trip.
             if (type == Field::ComboboxType && args.value("resolve_choice_labels").toBool()
                 && values.value(key).isString() && !value.toString().isEmpty()) {
@@ -978,7 +1120,9 @@ Reply writeRow(QSqlDatabase db, const Collection &collection, const WriteFields 
                         match = i.key();
                     }
                     if (match.isEmpty() && labels.contains(part)) match = part;
-                    if (match.isEmpty()) return error("invalid_value","Unknown choice label or index.");
+                    if (match.isEmpty()) return error("invalid_value",QString("Field %1 received %2. Expected one of %3 (%4 choices).")
+                        .arg(field.name,part.left(80),QStringList(labels.values().mid(0,12)).join(", ").left(400),
+                             QString::number(labels.size())));
                     if (!resolved.contains(match)) resolved.append(match);
                 }
                 value = resolved.join(',');
@@ -991,12 +1135,10 @@ Reply writeRow(QSqlDatabase db, const Collection &collection, const WriteFields 
                 value = field.defaultValue;
                 if (field.autoIncrement) {
                     const bool numeric = type == Field::NumericType;
-                    const auto expr = numeric ? QString("MAX(CAST(\"%1\" AS INTEGER))").arg(column) : QString("COUNT(*)");
-                    QSqlQuery next(db);
-                    if (!next.exec(QString("SELECT %1 FROM %2").arg(expr, collection.table)) || !next.next())
-                        return error("storage_error", "Cannot determine the next field value.");
-                    const auto n = next.value(0).toLongLong()+1;
-                    value = numeric ? QVariant(n) : QVariant(field.defaultValue + QString("%1").arg(n, 4, 10, QChar('0')));
+                    AutoNumbers local;
+                    value = (batchNumbers ? batchNumbers : &local)->next(db, collection.table,
+                        collection.metadata, column, it.key(), numeric, field.defaultValue);
+                    if (!value.isValid()) return error("storage_error", "Cannot allocate autonumber.");
                 }
             }
             if (type == Field::TextType && properties.getValue("link") == "1" && !value.toString().isEmpty()) {
@@ -1079,7 +1221,7 @@ Reply writeRecord(QSqlDatabase db, const Collection &collection, const QJsonObje
 
 // Preview runs the same validation and SQL as apply, then rolls back. Bind the
 // plan to the workspace, field definitions, input rows and matched revisions.
-Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject args, bool apply)
+Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject args, bool apply, bool singleUsePreview)
 {
     const auto rows = args.value("rows").toArray();
     const auto token = args.take("preview_token").toString();
@@ -1096,7 +1238,17 @@ Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject ar
         return error("conflict", "The workspace or schema changed. Read the collection again.");
 
     const auto fields = writeFields(collection);
-    QJsonArray changes, sample, ids;
+    QJsonArray changes, sample, ids, generated;
+    AutoNumbers numbers;
+    QElapsedTimer clock;
+    clock.start();
+    const bool timing = qEnvironmentVariableIsSet("ROWSEED_BATCH_TIMING");
+    if (timing) {
+        qInfo() << "batch start ms" << QDateTime::currentMSecsSinceEpoch();
+        QSqlQuery setting(db);
+        for (const QString key : {"journal_mode","synchronous","cache_size"})
+            if (setting.exec("PRAGMA " + key) && setting.next()) qInfo() << key << setting.value(0);
+    }
     QSet<int> touched;
     int inserts = 0;
     for (int i = 0; i < rows.size(); ++i) {
@@ -1132,7 +1284,7 @@ Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject ar
         if (id && touched.contains(id))
             return fail("The same record or key appears twice.");
         QJsonObject previous;
-        auto reply = writeRow(db, collection, fields, row, id > 0, &previous);
+        auto reply = writeRow(db, collection, fields, row, id > 0, &previous, &numbers);
         if (reply.body.contains("error"))
             return fail(reply.body.value("error").toObject().value("message").toString());
         const auto saved = reply.body.value("result").toObject();
@@ -1141,7 +1293,23 @@ Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject ar
             ++inserts;
         touched.insert(savedId);
         ids.append(savedId);
-        changes.append(QJsonArray{savedId, previous.value("revision")});
+        // Re-evaluate matches inside the transaction. Only existing rows have stable IDs.
+        if (id) changes.append(QJsonArray{"update",savedId,previous.value("revision")});
+        else {
+            // Only the socket can authenticate and consume a staged plan. Retain
+            // the old ID binding for callers using a standalone fingerprint.
+            changes.append(singleUsePreview ? QJsonValue("insert") : QJsonValue(savedId));
+            if (apply) {
+                QJsonObject valuesGenerated;
+                for (auto f=fields.cbegin(); f!=fields.cend(); ++f) {
+                    const auto key = QString::number(f.key());
+                    if (f->autoIncrement && !values.contains(key))
+                        valuesGenerated.insert(key,saved.value("values").toObject().value(key));
+                }
+                if (!valuesGenerated.isEmpty())
+                    generated.append(QJsonObject{{"id",savedId},{"values",valuesGenerated}});
+            }
+        }
         if (i < 5) {
             QJsonObject before;
             const auto oldValues = previous.value("values").toObject();
@@ -1150,20 +1318,27 @@ Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject ar
             auto visible = values;
             for (int col : collection.masked) visible.remove(QString::number(collection.columns.key(col)));
             sample.append(QJsonObject{{"row", i+1}, {"action", id ? "update" : "insert"},
-                                      {"record_id", savedId}, {"before", before}, {"values", visible}});
+                                      {"record_id", id ? QJsonValue(savedId) : QJsonValue(QJsonValue::Null)}, {"before", before}, {"values", visible}});
         }
     }
     const auto expected = revision(QJsonArray{schema.value("target"), args, changes});
+    if (timing) qInfo() << (apply ? "apply" : "preview") << "rows" << rows.size()
+                        << "validation and SQL us" << clock.nsecsElapsed()/1000;
     QJsonObject summary{{"applied", apply}, {"inserts", inserts}, {"updates", int(rows.size()) - inserts}};
     if (!apply) {
+        for (const auto &field : fields)
+            if (field.autoIncrement && inserts) summary.insert("autonumbers_assigned_on_commit",true);
         summary.insert("preview_token", expected);
         summary.insert("sample", sample);
         return result(summary);
     }
     if (token != expected)
         return error("conflict", "Input or matching records changed since preview. Preview again.");
+    clock.restart();
     if (!transaction.commit())
         return error("storage_error", "Could not commit the batch.");
+    if (timing) qInfo() << "commit us" << clock.nsecsElapsed()/1000;
+    if (!generated.isEmpty()) summary.insert("generated_values",generated);
     summary.insert("record_ids", ids);
     return result(summary, collection.id);
 }
@@ -1199,7 +1374,7 @@ Reply searchRecords(const QSqlDatabase &db, const Collection &collection, const 
     const QString text = args.value("query").toString();
     const int offset = qMax(0, args.value("offset").toInt());
     const int limit = qBound(1, args.value("limit").toInt(50), 200);
-    const QString filter = StandardModel::searchFilter(collection.id, text);
+    const QString filter = StandardModel::searchFilter(collection.id, text,false,args.value("accent_insensitive").toBool());
     QSqlQuery rows(db);
     QString where = filter.isEmpty() ? QString() : QString(" WHERE (%1)").arg(filter);
     const int after = args.value("after_id").toInt(-1);
@@ -1218,7 +1393,7 @@ Reply searchRecords(const QSqlDatabase &db, const Collection &collection, const 
         items.append(readRecord(collection, rows, true));
     QJsonObject page{{"records", items}, {"offset", offset}, {"limit", limit}, {"query", text}};
     if (items.size() == limit) page.insert("next_after_id",items.last().toObject().value("id"));
-    return result(page);
+    return project(collection,args,page);
 }
 
 Reply attachFiles(QSqlDatabase db, const Collection &collection, const QJsonObject &args)
@@ -1441,12 +1616,15 @@ Reply saveView(const Collection &collection, const QJsonObject &args, bool neste
         || (query.startsWith("smart:") && StandardModel::searchFilter(collection.id,query)=="0"))
         return error("invalid_view","Check the view name, sort field and filter rules.");
     const bool exists = CollectionPreferences::names(collection.id,"search").contains(name);
+    if (args.contains("revision") && (!exists || args.value("revision") != revision(QJsonArray{
+            collection.table,name,CollectionPreferences::load(collection.id,"search",name)})))
+        return error("conflict","Saved view changed. Read its definition again.");
     if (exists && !args.value("replace").toBool())
         return error("conflict","View already exists. Set replace=true to update it.");
     const bool ok = nested ? CollectionPreferences::saveInTransaction(collection.id,"search",name,view)
                            : CollectionPreferences::save(collection.id,"search",name,view);
     if (!ok) return error("storage_error","Could not save view.");
-    return result({{"name",name},{"updated",exists}},collection.id);
+    return result({{"name",name},{"updated",exists},{"revision",revision(QJsonArray{collection.table,name,view})}},collection.id);
 }
 
 Reply collectionSpec(QSqlDatabase db, QJsonObject args, bool apply)
@@ -1486,6 +1664,7 @@ Reply collectionSpec(QSqlDatabase db, QJsonObject args, bool apply)
     const auto fields = writeFields(collection);
     const auto rows = args.value("rows").toArray();
     if (rows.size()>1000) return error("invalid_input","Use at most 1000 seed rows.");
+    AutoNumbers numbers;
     int count = 0;
     for (const auto &item : rows) {
         const auto input = item.toObject().value("values").toObject();
@@ -1495,7 +1674,7 @@ Reply collectionSpec(QSqlDatabase db, QJsonObject args, bool apply)
             if (!field) return error("invalid_field","Unknown seed column.");
             values.insert(QString::number(field),it.value());
         }
-        auto saved = writeRow(db,collection,fields,{{"values",values}},false);
+        auto saved = writeRow(db,collection,fields,{{"values",values}},false,nullptr,&numbers);
         if (saved.body.contains("error")) return error("invalid_row",QString("Row %1: ").arg(count+1)
             + saved.body.value("error").toObject().value("message").toString());
         ++count;
@@ -1577,7 +1756,7 @@ Reply saveLink(QSqlDatabase db, const Collection &collection, const QJsonObject 
     return result({{"saved", true}, {"record_id", reply.body.value("result").toObject().value("id")}}, collection.id);
 }
 
-Reply getRecord(QSqlDatabase db, const Collection &collection, int id)
+Reply getRecord(QSqlDatabase db, const Collection &collection, int id, const QJsonObject &args)
 {
     QSqlQuery q(db);
     q.prepare(QString("SELECT * FROM %1 WHERE _id=?").arg(collection.table));
@@ -1585,6 +1764,9 @@ Reply getRecord(QSqlDatabase db, const Collection &collection, int id)
     if (!q.exec() || !q.next())
         return error("not_found", "The record does not exist.");
     auto record = readRecord(collection, q);
+    if (args.contains("fields") || args.contains("format") || args.contains("include_revision")
+        || args.contains("max_text_length") || args.contains("max_bytes"))
+        return project(collection,args,record,true);
     QJsonObject attachments;
     auto &meta = MetadataEngine::getInstance();
     const QString filesDir = FileManager().getFilesDirectory();
@@ -1623,7 +1805,7 @@ Reply searchWorkspace(const QJsonObject &args)
     const auto rows = Organizer::read(problem);
     if (!problem.isEmpty())
         return error("storage_error", problem);
-    for (int i : Organizer::matching(rows, term)) {
+    for (int i : Organizer::matching(rows, term,args.value("accent_insensitive").toBool())) {
         const auto &row = rows.at(i);
         if (matches++ < offset || items.size() >= limit)
             continue;
@@ -1678,6 +1860,11 @@ QMap<int, QVariant> WorkspaceApi::derivedValues(int collectionId, int recordId)
 }
 
 WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
+{
+    return executeRequest(request,false);
+}
+
+WorkspaceApi::Reply WorkspaceApi::executeRequest(const QJsonObject &request, bool singleUsePreview)
 {
     if (request.value("version").toInt() != 1 || !request.value("params").isObject())
         return error("invalid_request", "Supply version 1 and a params object.");
@@ -1756,12 +1943,16 @@ WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
         return error("conflict","Collection changed. Read the schema again.");
     if (method=="save_view") return saveView(collection,args);
     if (method=="delete_view") {
+        const auto name = args.value("name").toString();
+        if (args.contains("revision") && args.value("revision") != revision(QJsonArray{
+                collection.table,name,CollectionPreferences::load(collection.id,"search",name)}))
+            return error("conflict","Saved view changed. Read its definition again.");
         if (!CollectionPreferences::remove(collection.id,"search",args.value("name").toString()))
             return error("not_found","Saved view not found.");
         return result({{"deleted",true}},collection.id);
     }
     if (method == "get_record")
-        return getRecord(db, collection, args.value("record_id").toInt());
+        return getRecord(db, collection, args.value("record_id").toInt(),args);
     if (method == "import_library_files") {
         const auto fields = captureFields(collection);
         if (fields.isEmpty() || args.value("target").toString() != captureTarget(db, collection, fields))
@@ -1800,7 +1991,19 @@ WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
     if (method == "preview_form" || method == "apply_form")
         return changeForm(db, collection, args, method == "apply_form");
     if (method == "preview_batch" || method == "apply_batch")
-        return batchRecords(db, collection, args, method == "apply_batch");
+        return batchRecords(db, collection, args, method == "apply_batch", singleUsePreview);
+    if (method=="list_saved_views" && args.value("include_definition").toBool()) {
+        QJsonArray views;
+        for (const auto &name : CollectionPreferences::names(collection.id,"search")) {
+            const auto view = CollectionPreferences::load(collection.id,"search",name);
+            QJsonObject entry{{"name",name},{"view",view},{"revision",revision(QJsonArray{collection.table,name,view})}};
+            const auto query = view.value("query").toString();
+            if (query.startsWith("smart:"))
+                entry.insert("filter",QJsonDocument::fromJson(query.mid(6).toUtf8()).object());
+            views.append(entry);
+        }
+        return result({{"views",views}});
+    }
     if (method == "list_saved_views")
         return result({{"views", QJsonArray::fromStringList(CollectionPreferences::names(collection.id, "search"))}});
     if (method == "list_records")

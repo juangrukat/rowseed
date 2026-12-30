@@ -1,3 +1,4 @@
+#include "../utils/searchtext.h"
 /*
  *  Copyright (c) 2012 Giorgio Wicklein <giowckln@gmail.com>
  */
@@ -23,6 +24,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
+#include "../utils/autonumber.h"
+#include <QSqlDriver>
 
 
 //-----------------------------------------------------------------------------
@@ -79,6 +82,15 @@ static int insertedRecordId()
     return query.exec("SELECT last_insert_rowid()") && query.next() ? query.value(0).toInt() : 0;
 }
 
+static QVariant generatedNumber(MetadataEngine *meta, int cid, int col, QString prefix)
+{
+    auto db = DatabaseManager::getInstance().getDatabase();
+    const auto name = meta->getTableName(cid);
+    return AutoNumbers().next(db, db.driver()->escapeIdentifier(name,QSqlDriver::TableName),
+        db.driver()->escapeIdentifier(name+"_metadata",QSqlDriver::TableName),
+        col, meta->stableFieldId(cid,col), meta->getFieldType(col,cid)==MetadataEngine::NumericType,prefix);
+}
+
 int StandardModel::addRecord()
 {
     QSqlRecord newRecord(record());
@@ -119,21 +131,9 @@ int StandardModel::addRecord()
             QString def = eParser.getValue("defaultValue");
             def.replace("\\colon", ":").replace("\\semicolon", ";");
             if (eParser.getValue("autoInc") == "1") {
-                QSqlQuery maxQuery(DatabaseManager::getInstance().getDatabase());
-                const QString tbl = m_metadataEngine->getTableName(m_collectionId);
-                if (m_metadataEngine->getFieldType(i, m_collectionId) == MetadataEngine::NumericType) {
-                    int nextNum = 1;
-                    if (maxQuery.exec(QString("SELECT MAX(CAST(\"%1\" AS INTEGER)) FROM \"%2\"").arg(i).arg(tbl))
-                            && maxQuery.next() && !maxQuery.isNull(0)) {
-                        nextNum = maxQuery.value(0).toInt() + 1;
-                    }
-                    newRecord.setValue(i, nextNum);
-                } else {
-                    int nextNum = 1;
-                    if (maxQuery.exec(QString("SELECT COUNT(*) FROM \"%1\"").arg(tbl)) && maxQuery.next())
-                        nextNum = maxQuery.value(0).toInt() + 1;
-                    newRecord.setValue(i, def + QString("%1").arg(nextNum, 4, 10, QChar('0')));
-                }
+                const auto value = generatedNumber(m_metadataEngine,m_collectionId,i,def);
+                if (!value.isValid()) return 0;
+                newRecord.setValue(i,value);
             } else if (!def.isEmpty()) {
                 if (m_metadataEngine->getFieldType(i, m_collectionId) == MetadataEngine::NumericType) {
                     bool ok = false;
@@ -165,6 +165,18 @@ int StandardModel::duplicateRecord(int row)
     FileManager attachments;
 
     for (int i = 1; i < original.count(); i++) { //starting by 1 because of _id
+        const MetadataPropertiesParser edit(m_metadataEngine->getFieldProperties(MetadataEngine::EditProperty,i,m_collectionId));
+        if (edit.getValue("autoInc")=="1") {
+            QString prefix=edit.getValue("defaultValue");
+            prefix.replace("\\colon",":").replace("\\semicolon",";");
+            const auto number=generatedNumber(m_metadataEngine,m_collectionId,i,prefix);
+            if (!number.isValid()) {
+                for (int file : copiedAttachments) attachments.discardLocalAttachment(file);
+                return 0;
+            }
+            duplicate.setValue(i,number);
+            continue;
+        }
         switch (m_metadataEngine->getFieldType(i, m_collectionId)) {
         case MetadataEngine::FilesType: {
             const auto display = m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, i,
@@ -316,7 +328,7 @@ void StandardModel::recalculateRow(int row)
     }
 }
 
-QString StandardModel::searchFilter(int collection, const QString &query, bool literal)
+QString StandardModel::searchFilter(int collection, const QString &query, bool literal, bool accents)
 {
     if (query.isEmpty())
         return {};
@@ -345,7 +357,11 @@ QString StandardModel::searchFilter(int collection, const QString &query, bool l
                 return "0";
             const QString esc = QString(val).replace("'", "''");
             const QString colIdent = QString("\"%1\"").arg(col);
-            if (op == "contains")
+            if ((op=="contains" || op=="not_contains" || op=="eq" || op=="neq")
+                && (accents || val.toLatin1()!=val.toUtf8())) {
+                const auto test = SearchText::predicate(colIdent,val,accents,false,op=="eq" || op=="neq");
+                clauses.append(op=="neq" || op=="not_contains" ? "("+colIdent+" IS NULL OR NOT ("+test+"))" : test);
+            } else if (op == "contains")
                 clauses.append(QString("%1 LIKE '%%2%'").arg(colIdent, esc));
             else if (op == "not_contains")
                 clauses.append(QString("(%1 IS NULL OR %1 NOT LIKE '%%2%')").arg(colIdent, esc));
@@ -379,6 +395,8 @@ QString StandardModel::searchFilter(int collection, const QString &query, bool l
         pattern.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     const QString escaped = QString(pattern).replace("'", "''");
 
+    const bool unicode = accents || term.toUtf8()!=term.toLatin1();
+    const QRegularExpression match(SearchText::pattern(term,accents));
     auto &metadata = MetadataEngine::getInstance();
     QStringList matches;
     const int count = metadata.getFieldCount(collection);
@@ -389,7 +407,7 @@ QString StandardModel::searchFilter(int collection, const QString &query, bool l
             QStringList ids;
             const auto labels = CascadeChoices::labels(display);
             for (auto it = labels.cbegin(); it != labels.cend(); ++it) {
-                if (it.value().contains(term, Qt::CaseInsensitive))
+                if (match.match(it.value()).hasMatch())
                     ids.append("'" + QString(it.key()).replace("'", "''") + "'");
             }
             if (MetadataPropertiesParser(display).getValue("multiSelect") == "1") {
@@ -403,6 +421,10 @@ QString StandardModel::searchFilter(int collection, const QString &query, bool l
             if (type == MetadataEngine::TextType && MetadataPropertiesParser(
                     metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection)).getValue("secret") == "1")
                 continue;
+            if (unicode) {
+                matches.append(SearchText::predicate(QString("\"%1\"").arg(column),term,accents,literal));
+                continue;
+            }
             matches.append(QString("\"%1\" LIKE '%%2%'").arg(column).arg(escaped)
                            + (literal ? " ESCAPE '!'" : ""));
         }

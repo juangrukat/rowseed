@@ -11,6 +11,7 @@
 #include "../../components/databasemanager.h"
 #include "../../utils/formwidgetvalidator.h"
 #include "../../utils/cascadechoices.h"
+#include "../../utils/metadatapropertiesparser.h"
 #include <QMessageBox>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -117,8 +118,12 @@ bool AbstractFieldWizard::createField(MetadataEngine::FieldType fieldType,
                     fieldId, m_collectionId);
         oldFieldName = meta->getFieldName(fieldId, m_collectionId);
 
-        meta->modifyField(fieldId, m_fieldName, displayProperties,
-                          editProperties, triggerProperties);
+        if (MetadataPropertiesParser(oldEditProperties).getValue("indexed")=="1"
+            && MetadataPropertiesParser(displayProperties).getValue("secret")!="1"
+            && MetadataPropertiesParser(editProperties).getValue("indexed")!="1")
+            editProperties.append("indexed:1;");
+        if (!meta->modifyField(fieldId, m_fieldName, displayProperties,
+                               editProperties, triggerProperties)) return false;
     } else if (mode == AbstractFieldWizard::DuplicateEditMode) {
         fieldId = meta->createField(m_fieldName, fieldType, displayProperties,
                                     editProperties, triggerProperties);

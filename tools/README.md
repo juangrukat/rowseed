@@ -4,7 +4,7 @@ An MCP client can work with the workspace open in Rowseed. It can build collecti
 
 ## Connect a client
 
-These instructions cover Rowseed 2.9.0 and its native Rust server. For the published 2.8.0 disk image, use the [2.8.0 setup guide](https://github.com/juangrukat/rowseed/blob/v2.8.0/tools/README.md).
+These instructions cover Rowseed 2.10.0 and its native Rust server. For the published 2.8.0 disk image, use the [2.8.0 setup guide](https://github.com/juangrukat/rowseed/blob/v2.8.0/tools/README.md).
 
 1. Install Rowseed in its permanent location. Open the intended workspace and go to **Preferences → AI & MCP**.
 2. Click **Set up and test**. Rowseed checks the local connection and bundled Rust executable without reading records or downloading dependencies.
@@ -57,7 +57,7 @@ Pass up to 50 semicolon-separated or newline-separated items to `resolve_records
 - Use **Edit → Copy Record References** to disambiguate titles, including those with semicolons. The copied text includes the collection, title and a `rowseed://` identifier. The identifier depends on the file location, collection, record ID, field names and stored values. A changed record can return `stale`. Moving or unlinking the file can break a reference. These references identify a snapshot and do not grant access.
 - Results include named fields with stored values. Ask for clarification on `ambiguous`, `not_found`, `invalid`, `unavailable` or `stale`. Up to ten candidates are shown per ambiguous item. Never use linked IDs for edits. Only use active-workspace tools after checking `active_workspace` and reading the current revision.
 - **Preferences → References** controls which additional files the lookup can read from this workspace. Linking gives connected assistants access to matching records in that file. Unlinking leaves the database intact. If a linked file is unavailable, restore it or unlink it before retrying a name lookup.
-- If your assistant lacks the new tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `apply_spec` and `commit_preview` among the 44 tools in Rowseed 2.9.0.
+- If your assistant lacks the new tools, repeat **Set up and test** in **AI & MCP**, update the existing client entry with the new configuration and restart the client. Look for `apply_spec` and `commit_preview` among the 44 tools in Rowseed 2.10.0.
 
 ## Create a collection in two calls
 
@@ -88,7 +88,7 @@ Use `save_view` with `collection_id` and a `view` object like the one above. A v
 
 ### Preview lifetime
 
-Rowseed holds up to ten plans in desktop memory for ten minutes. A commit attempt consumes the token. Closing the app discards previews. A token commits the data captured at preview time, even if a source file has since changed. Preview again to include source edits. The desktop rechecks the target workspace, schema and affected batch record revisions. If a request times out, verify the result before starting another preview.
+Rowseed holds up to 64 plans totaling at most 32 MiB of serialized requests in desktop memory for ten minutes. A full cache returns `preview_capacity_exceeded` and preserves pending plans. A commit attempt consumes the token. Closing the app discards previews. A token commits the data captured at preview time, even if a source file has since changed. Preview again to include source edits. The desktop rechecks the target workspace, schema and affected batch record revisions. If a request times out, verify the result before starting another preview.
 
 ## Import a file
 
@@ -143,6 +143,24 @@ Input limits are 16 MiB, 100,000 records, 500 columns and 500,000 cells. Expande
 
 For one change across many records, use `bulk_update` with `record_ids` and a shared `values` object. It replaces whole fields, including Tags. To append tags without losing existing ones, read them and prepare per-record edits. `list_records` accepts a saved `view` name from `list_saved_views` and returns up to 100 records per page.
 
+Independent appends can commit in either order. A changed match, stale revision or changed schema still blocks the whole batch. Treat tokens as private because a second local client can commit a plan. Preview leaves new record IDs null. Rowseed allocates autonumbers at commit and tracks a per-field high-water mark. Request `verbose: true` on `commit_preview` for final `record_ids` and any `generated_values`. Explicitly supplied numbers remain the caller's responsibility.
+
+### Smaller reads and safe view edits
+
+Use the following arguments with `list_records`. The same read options work on `search_records` with a query and `get_record` with a record ID.
+
+```json
+{"collection_id":"Papers","fields":["Title","Status"],"format":"compact","include_revision":false,"max_text_length":120,"max_bytes":8192}
+```
+
+- Omit all projection options for the original ID-keyed response and full attachment details on `get_record`. A projection uses names and choice labels, including arrays for multiple choices. Use field names or integer field IDs. The default projected format is `readable` with named `values`. Compact results use `columns` and `rows` with the record ID first. Revisions are included unless disabled. Read the unabridged record before editing shortened text.
+- `max_text_length` counts Unicode code points in text values. Check `text_truncated`. The `max_bytes` budget applies to the compact JSON result before MCP wraps it in text and structured content. If even one row cannot fit, expect `response_too_large`.
+- Resume a page using `next_after_id` as `after_id` with the same filter and view, omitting offset. Saved views break sort ties by ascending record ID. Pages reflect live data. Restart if the cursor row disappears or sort values change.
+- Search for `CAFÉ` to find `café`. Use `accent_insensitive: true` for `cafe` in collection or workspace search or when reading a saved view. Spanish ñ remains distinct from n. With accent folding off, a plain `cafe` query can still match a stored `e` followed by a separate combining acute accent in collection search. Workspace search normalizes that sequence to `é` first and excludes it.
+- Set `indexed: true` in field definitions or `modify_field` for frequent exact SQL filters and sorts. Set it to false to drop the index. Indexes use disk space and add write cost. Substring searches can still scan the collection.
+- `list_saved_views(include_definition=true)` includes the stored `view`, a parsed `filter` for smart views and a `revision`. Stored sort and rule columns refer to `column_index` in `describe_collection`. Mode 0 is form, 1 table and 2 cards. Pass the revision at the top level of `save_view` with `replace: true` or `delete_view` to reject stale edits. Use the named fields and mode strings in the write schema.
+
+
 ## Tool reference
 
 | Workflow | Tools |
@@ -187,3 +205,7 @@ ROWSEED_REQUIRE_DIRECT=1 tools/test_mcp.sh build/qt6/tests/GuiSmoke/tst_guismoke
 ```
 
 The runner creates a temporary home, workspace and socket. A real MCP client discovers and invokes every tool through the Rust server and desktop socket. Set `ROWSEED_FORCE_CLI=1` to exercise the fallback or `ROWSEED_REQUIRE_DIRECT=1` to require the Unix socket on supported platforms. The standalone integration check is skipped in normal Qt test runs.
+
+### Optional batch diagnostics
+
+Set `ROWSEED_BATCH_TIMING=1` on the desktop process to report batch start time, SQLite journal mode, synchronous setting, cache size and separate microsecond timings for validation and SQL, commit and desktop refresh. This leaves durability settings unchanged. For a disposable million-row test set `ROWSEED_MILLION_TEST=1` and `ROWSEED_REQUIRE_DIRECT=1` when running `tools/test_mcp.sh` with the usual arguments. It checks the count, distinct titles and sum of ranks. Use the ordinary direct suite for seven simultaneous clients and the full tool tests.

@@ -284,7 +284,7 @@ public:
      * @param triggerProperties - the metadata string for trigger properties
      * @param collectionId - the collection id, if not specified default is used
      */
-    void modifyField(const int &fieldId,
+    bool modifyField(const int &fieldId,
                      const QString &fieldName,
                      const QString &displayProperties,
                      const QString &editProperties,
