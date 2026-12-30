@@ -490,7 +490,7 @@ void AddFieldDialog::updateFieldDescription()
         ui->descriptionLabel->setText(tr("Monospace multi-line code or JSON snippet block."));
         break;
     case 32:
-        ui->descriptionLabel->setText(tr("Masked secret field (license key, serial number) with show/hide and copy buttons."));
+        ui->descriptionLabel->setText(tr("Hides text in the form. Stored unencrypted in the database and backups. Raw SQL can read it."));
         break;
     case 33:
         ui->descriptionLabel->setText(tr("Automatically generated unique UUID for each new record."));
@@ -610,7 +610,7 @@ void AddFieldDialog::init()
     ui->fieldTypeListWidget->addItem(tr("Color / Palette"));
     ui->fieldTypeListWidget->addItem(tr("Barcode / QR"));
     ui->fieldTypeListWidget->addItem(tr("Code / JSON"));
-    ui->fieldTypeListWidget->addItem(tr("Secret / Masked"));
+    ui->fieldTypeListWidget->addItem(tr("Masked text (unencrypted)"));
     ui->fieldTypeListWidget->addItem(tr("UUID"));
     ui->fieldTypeListWidget->addItem(tr("Signature / Sketch"));
     ui->fieldTypeListWidget->addItem(tr("Subtable"));

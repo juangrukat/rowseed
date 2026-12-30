@@ -51,6 +51,9 @@ public:
     /** Set safe editing mode (disable field editing actions) */
     void setSafeEditMode(const bool &safeMode);
 
+protected:
+    void keyPressEvent(QKeyEvent *event) override;
+
 signals:
     /** Emitted when new field action was triggered from context menu */
     void newFieldSignal();

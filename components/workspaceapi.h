@@ -2,6 +2,8 @@
 #define WORKSPACEAPI_H
 
 #include <QJsonObject>
+#include <QVariant>
+#include <QMap>
 
 class WorkspaceApi
 {
@@ -12,6 +14,7 @@ public:
         bool collectionListChanged = false;
     };
 
+    static QMap<int, QVariant> derivedValues(int collectionId, int recordId);
     static Reply execute(const QJsonObject &request);
 };
 

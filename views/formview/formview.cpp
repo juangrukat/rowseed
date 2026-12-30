@@ -7,6 +7,8 @@
 //-----------------------------------------------------------------------------
 
 #include "formview.h"
+#include "../../components/workspaceapi.h"
+#include "../../utils/metadatapropertiesparser.h"
 #include "droprectwidget.h"
 #include "selectrectwidget.h"
 #include "resizedotwidget.h"
@@ -887,11 +889,26 @@ void FormView::reloadModel()
     setModel(model());
 }
 
+static bool usesRecordIds(const QUndoCommand *command)
+{
+    if (!command->childCount())
+        return dynamic_cast<const NewRecordCommand *>(command)
+            || dynamic_cast<const DeleteRecordCommand *>(command);
+    for (int i = 0; i < command->childCount(); ++i)
+        if (!usesRecordIds(command->child(i))) return false;
+    return true;
+}
+
 void FormView::modelSorted(int column)
 {
-    //clear undo stack because row ids are not longer valid
-    QUndoStack *stack = MainWindow::getUndoStack();
-    if (stack) stack->clear();
+    // Commands that store row positions become unsafe when the order changes.
+    if (auto *stack = MainWindow::getUndoStack()) {
+        for (int i = 0; i < stack->count(); ++i) {
+            if (usesRecordIds(stack->command(i))) continue;
+            stack->clear();
+            break;
+        }
+    }
 
     //because after sorting the current displayed
     //record is invalid, set current to 0 (first)
@@ -1290,9 +1307,21 @@ void FormView::createFields()
 
     //create a form widget for every column
     //of current collection
+    m_hasRelations = false;
+    m_conditions.clear();
     int fieldCount = m_metadataEngine->getFieldCount();
     for (int i = 1; i < fieldCount; i++) { //starting by 1 because ID is 0
         MetadataEngine::FieldType type = m_metadataEngine->getFieldType(i);
+        if (type == MetadataEngine::TextType) {
+            MetadataPropertiesParser props(m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty,i));
+            m_hasRelations |= props.getValue("lookup") == "1" || props.getValue("rollup") == "1";
+            const int when = props.getValue("visibleField").toInt();
+            if (when) {
+                for (int c = 1; c < fieldCount; ++c)
+                    if (i != c && m_metadataEngine->stableFieldId(m_metadataEngine->getCurrentCollectionId(),c) == when)
+                        m_conditions.insert(i, qMakePair(c,QString::fromUtf8(QByteArray::fromHex(props.getValue("visibleValue").toLatin1()))));
+            }
+        }
         FormWidget* fw = createFormWidget(type, i);
         fw->hide();
 
@@ -1378,12 +1407,20 @@ void FormView::populateFields()
     QModelIndex index;
     QAbstractItemModel *m = model();
 
+    QMap<int,QVariant> derived;
+    if (m_hasRelations)
+        derived = WorkspaceApi::derivedValues(m_metadataEngine->getCurrentCollectionId(),m->index(m_currentRow,0).data().toInt());
     FormWidget *fw;
     int column = 1; //0 is ID, so start with 1
     foreach (fw, m_formWidgetList) {
         index = m->index(m_currentRow, column);
         if (index.isValid()) {
-            fw->setData(index.data());
+            if (m_conditions.contains(column)) {
+                const auto condition = m_conditions.value(column);
+                fw->setVisible(m->index(m_currentRow,condition.first).data().toString() == condition.second);
+            }
+            const QSignalBlocker populating(fw);
+            fw->setData(derived.value(column, index.data()));
             //highlight fields with results, if found
             fw->showHighlightSearchResults(m_searchTerm);
         }
@@ -1395,6 +1432,7 @@ void FormView::clearFields()
 {
     FormWidget* f;
     foreach (f, m_formWidgetList) {
+        const QSignalBlocker clearing(f);
         f->clearData();
     }
 }

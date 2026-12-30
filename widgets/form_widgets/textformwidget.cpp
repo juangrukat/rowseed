@@ -630,7 +630,8 @@ void TextFormWidget::populateLinkChoices()
     m_linkCombo->addItem(tr("(None)"), QString());
 
     const QString table = MetadataEngine::getInstance().getTableName(m_linkCollectionId);
-    if (table.isEmpty())
+    if (table.isEmpty() || MetadataPropertiesParser(MetadataEngine::getInstance().getFieldProperties(
+            MetadataEngine::DisplayProperty, m_linkDisplayCol, m_linkCollectionId)).getValue("secret") == "1")
         return;
     QSqlQuery q(DatabaseManager::getInstance().getDatabase());
     if (q.exec(QString("SELECT _id, \"%1\" FROM \"%2\" ORDER BY \"%1\"").arg(m_linkDisplayCol).arg(table))) {

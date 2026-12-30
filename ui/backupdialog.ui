@@ -43,7 +43,7 @@
        <item>
         <widget class="QLabel" name="label_2">
          <property name="text">
-          <string>A backup file contains all your data, including all files, making it easy to export and restore database backups across different installations</string>
+          <string>Manual backups include records and attachments. Automatic snapshots need the adjacent objects folder. Restoring creates a separate workspace.</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>
@@ -250,7 +250,7 @@
           <string notr="true">font-size:16px;</string>
          </property>
          <property name="text">
-          <string>Restore an existing backup file</string>
+          <string>Restore into a new workspace folder</string>
          </property>
          <property name="alignment">
           <set>Qt::AlignCenter</set>

@@ -65,7 +65,8 @@ TextFieldWizard::TextFieldWizard(const QString &fieldName,
         auto &m = MetadataEngine::getInstance();
         const int cnt = m.getFieldCount(cid);
         for (int col = 1; col < cnt; ++col)
-            m_linkDisplayCombo->addItem(m.getFieldName(col, cid), col);
+            if (MetadataPropertiesParser(m.getFieldProperties(MetadataEngine::DisplayProperty, col, cid)).getValue("secret") != "1")
+                m_linkDisplayCombo->addItem(m.getFieldName(col, cid), col);
     };
     connect(m_linkCollectionCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, populateDisplayFields);
@@ -73,6 +74,41 @@ TextFieldWizard::TextFieldWizard(const QString &fieldName,
     linkForm->addRow(tr("Target collection:"), m_linkCollectionCombo);
     linkForm->addRow(tr("Display field:"), m_linkDisplayCombo);
     m_linkBox->setVisible(false);
+
+    m_relationBox = new QGroupBox(tr("Linked records"), this);
+    auto *relation = new QFormLayout(m_relationBox);
+    m_relationLink = new QComboBox;
+    m_relationTarget = new QComboBox;
+    m_operation = new QComboBox;
+    m_operation->addItems({"count", "sum", "avg", "min", "max", "join"});
+    relation->addRow(tr("Link"), m_relationLink);
+    relation->addRow(tr("Field"), m_relationTarget);
+    relation->addRow(m_operation);
+    m_relationBox->hide();
+    connect(m_relationLink, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
+        m_relationTarget->clear();
+        const int cid = m_relationLink->currentData(Qt::UserRole+1).toInt();
+        if (!cid) return;
+        auto &m = MetadataEngine::getInstance();
+        const int count = m.getFieldCount(cid);
+        for (int i = 1; i < count; ++i) {
+            const MetadataPropertiesParser props(m.getFieldProperties(MetadataEngine::DisplayProperty,i,cid));
+            if (props.getValue("secret") != "1")
+                m_relationTarget->addItem(m.getFieldName(i,cid),i);
+        }
+    });
+    m_visibleWhen = new QComboBox;
+    m_visibleWhen->addItem(tr("Always"), 0);
+    const int current = meta.getCurrentCollectionId();
+    const int count = current ? meta.getFieldCount(current) : 0;
+    for (int i = 1; i < count; ++i) {
+        if (MetadataPropertiesParser(meta.getFieldProperties(MetadataEngine::DisplayProperty,i,current)).getValue("secret") != "1")
+            m_visibleWhen->addItem(meta.getFieldName(i,current), meta.stableFieldId(current,i));
+    }
+    m_visibleValue = new QLineEdit;
+    m_visibleValue->setPlaceholderText(tr("Exact stored value"));
+    extraForm->addRow(tr("Show when"), m_visibleWhen);
+    extraForm->addRow(tr("Equals"), m_visibleValue);
 
     m_subtableBox = new QGroupBox(tr("Subtable Columns"), this);
     auto *subForm = new QFormLayout(m_subtableBox);
@@ -97,6 +133,7 @@ TextFieldWizard::TextFieldWizard(const QString &fieldName,
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_extraBox);
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_formulaBox);
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_linkBox);
+        vbox->insertWidget(qMax(0, vbox->count() - 2), m_relationBox);
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_subtableBox);
         vbox->insertWidget(qMax(0, vbox->count() - 2), m_buttonBox);
     }
@@ -117,6 +154,31 @@ TextFieldWizard::~TextFieldWizard()
 void TextFieldWizard::setVariant(const QString &variant)
 {
     m_variant = variant;
+    const bool lookup = variant == "lookup";
+    m_relationBox->setVisible(lookup || variant == "rollup");
+    if (lookup || variant == "rollup") {
+        m_operation->setVisible(!lookup);
+        m_relationLink->clear();
+        auto &m = MetadataEngine::getInstance();
+        const int current = m.getCurrentCollectionId();
+        for (const auto &id : m.getAllCollections()) {
+            const int cid = id.toInt();
+            if (lookup && cid != current) continue;
+            const int count = m.getFieldCount(cid);
+            for (int i = 1; i < count; ++i) {
+                MetadataPropertiesParser props(m.getFieldProperties(MetadataEngine::DisplayProperty,i,cid));
+                const int target = props.getValue("linkCollection").toInt();
+                if (!target || (!lookup && target != current)) continue;
+                m_relationLink->addItem(m.getCollectionName(cid) + " / " + m.getFieldName(i,cid),
+                                        lookup ? m.stableFieldId(cid,i) : i);
+                m_relationLink->setItemData(m_relationLink->count()-1, lookup ? target : cid, Qt::UserRole+1);
+            }
+        }
+        m_relationLink->setCurrentIndex(-1);
+        if (m_relationLink->count()) m_relationLink->setCurrentIndex(0);
+        else m_relationLink->setPlaceholderText(tr("Create a link field first"));
+        ui->finishButton->setEnabled(m_relationLink->count() && m_relationTarget->count());
+    }
     m_subtableBox->setVisible(m_variant == "subtable");
     m_buttonBox->setVisible(m_variant == "button");
     if (m_variant == "section" || m_variant == "button" || m_variant == "uuid"
@@ -150,7 +212,19 @@ void TextFieldWizard::getFieldProperties(QString &displayProperties,
     if (!m_variant.isEmpty())
         displayProperties.append(m_variant + ":1;");
 
-    if (m_variant == "calc") {
+    if (m_visibleWhen->currentData().toInt() && !m_extraBox->isHidden()) {
+        displayProperties += QString("visibleField:%1;visibleValue:%2;")
+            .arg(m_visibleWhen->currentData().toInt())
+            .arg(QString::fromLatin1(m_visibleValue->text().toUtf8().toHex()));
+    }
+    if (m_variant == "lookup") {
+        displayProperties += QString("lookupLinkField:%1;lookupTargetCol:%2;")
+            .arg(m_relationLink->currentData().toInt()).arg(m_relationTarget->currentData().toInt());
+    } else if (m_variant == "rollup") {
+        displayProperties += QString("rollupCollection:%1;rollupLinkCol:%2;rollupTargetCol:%3;rollupOp:%4;")
+            .arg(m_relationLink->currentData(Qt::UserRole+1).toInt()).arg(m_relationLink->currentData().toInt())
+            .arg(m_relationTarget->currentData().toInt()).arg(m_operation->currentText());
+    } else if (m_variant == "calc") {
         QString formula = m_formulaEdit->text().trimmed();
         formula.replace(":", "\\colon").replace(";", "\\semicolon");
         if (!formula.isEmpty())
@@ -218,6 +292,20 @@ void TextFieldWizard::loadField(const int fieldId, const int collectionId)
             setVariant(variant);
             break;
         }
+    }
+    m_visibleWhen->setCurrentIndex(qMax(0, m_visibleWhen->findData(displayParser.getValue("visibleField").toInt())));
+    m_visibleValue->setText(QString::fromUtf8(QByteArray::fromHex(displayParser.getValue("visibleValue").toLatin1())));
+    if (m_variant == "lookup" || m_variant == "rollup") {
+        const bool lookup = m_variant == "lookup";
+        const int link = displayParser.getValue(lookup ? "lookupLinkField" : "rollupLinkCol").toInt();
+        for (int i = 0; i < m_relationLink->count(); ++i) {
+            if (m_relationLink->itemData(i).toInt() == link &&
+                    (lookup || m_relationLink->itemData(i, Qt::UserRole+1).toInt() == displayParser.getValue("rollupCollection").toInt()))
+                m_relationLink->setCurrentIndex(i);
+        }
+        m_relationTarget->setCurrentIndex(m_relationTarget->findData(
+            displayParser.getValue(lookup ? "lookupTargetCol" : "rollupTargetCol").toInt()));
+        m_operation->setCurrentText(displayParser.getValue("rollupOp"));
     }
     if (m_variant == "button") {
         const QString lbl = displayParser.getValue("buttonLabel");

@@ -524,64 +524,10 @@ void FilesFormWidget::removeButtonClicked()
     //sort list so that removing from bottom to top works
     std::sort(rowList.begin(), rowList.end());
 
-    FileManager fm(this);
-    QEventLoop waitLoop(this);
-    bool removed = false;
-    connect(&fm, &FileManager::removeFileCompletedSignal, this, [&removed] { removed = true; });
-    connect(&fm, SIGNAL(removeFileCompletedSignal(QString)),
-            &waitLoop, SLOT(quit()));
-    connect(&fm, SIGNAL(fileOpFailed()),
-            &waitLoop, SLOT(quit()));
-
-    //init progress dialog
-    QProgressDialog progressDialog(tr("Removing file 0 of %1")
-                                   .arg(size),
-                                   tr("Cancel"), 1,
-                                   size, this);
-    progressDialog.setWindowModality(Qt::WindowModal);
-    progressDialog.setWindowTitle(tr("Progress"));
-    progressDialog.setMinimumDuration(0);
-    progressDialog.show();
-    int progress = 0;
-
-    for (int i = size - 1; i >= 0; i--) {
-#ifdef Q_OS_WIN
-        //workaroung for windows bug where dialog remains hidden sometimes
-        qApp->processEvents();
-#endif // Q_OS_WIN
-        if (progressDialog.wasCanceled())
-            break;
-        progressDialog.setValue(++progress);
-        progressDialog.setLabelText(tr("Removing file %1 of %2")
-                                    .arg(progress)
-                                    .arg(size));
-
-        int row = rowList.at(i);
-        bool ok;
-        int id = m_filesTable->item(row, 0)->text().toInt(&ok);
-        if (!ok) continue;
-
-        QString fileName, hashName, origDirPath;
-        QDateTime dateAdded;
-        m_metadataEngine->getContentFile(id, fileName, hashName, dateAdded, origDirPath);
-
-        //remove file
-        removed = false;
-        fm.startRemoveFile(hashName);
-        waitLoop.exec(); //wait until fm completes
-
-        if (removed)
-            m_filesTable->removeRow(row);
-    }
-
+    // Removing a reference must not destroy shared or undoable content.
+    for (int i = size - 1; i >= 0; --i)
+        m_filesTable->removeRow(rowList.at(i));
     validateData();
-
-    //clear undo stack
-    QUndoStack *stack = MainWindow::getUndoStack();
-    if (stack) {
-        stack->clear();
-    }
-
 }
 
 void FilesFormWidget::exportButtonClicked()

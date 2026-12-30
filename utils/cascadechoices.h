@@ -6,6 +6,7 @@
 #include <QString>
 
 namespace CascadeChoices {
+QMap<QString, QString> labels(const QString &display);
 bool enabled(const QString &properties);
 QJsonArray tree(const QString &properties);
 QString encode(const QJsonArray &choices);

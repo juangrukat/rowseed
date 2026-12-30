@@ -33,26 +33,26 @@ public:
                const QString &databasePath,
                QObject *parent = nullptr);
     ~BackupTask();
+    bool saveAutomatic(const QString &path, QString &error) {
+        return fullExport(path, error, true);
+    }
     void configureTask(const QString &path,
                        BackupOp operation = ExportOp);
 public slots:
     void startBackupTask();
 signals:
-    void finishedSignal(int op);
+    void finishedSignal(int op, const QString &path);
     void progressSignal(int currentStep, int totalSteps);
     void errorSignal(const QString &message);
 private:
-    bool fullExport(const QString &destPath, QString &errorMessage);
+    bool fullExport(const QString &destPath, QString &errorMessage, bool incremental = false);
     bool fullImport(const QString &filePath, QString &errorMessage);
     QString m_filesDir;
     QString m_dbPath;
-    int m_totalProgress;
-    int m_currentProgress;
     BackupOp m_currentOp;
     QString m_path;
-    QStringList m_contentFileList;
+    QString m_restoredPath;
     int m_magicNumber;
-    int m_fileBufSize;
 };
 
 
@@ -67,6 +67,10 @@ class BackupManager : public QObject
 public:
     explicit BackupManager(QObject *parent = nullptr);
     ~BackupManager();
+    static QString recoveryPoint(const QString &reason);
+    static QString healthReport();
+    static QString verifySnapshots(const QString &folder);
+    static QString automaticSnapshot(const QString &database, const QString &folder, int keep);
 
     /**
      * Start an async full backup/export process.
@@ -93,7 +97,7 @@ signals:
     void exportCompleted();
 
     /** This signal is emitted when a startImport() request completes */
-    void importCompleted();
+    void importCompleted(const QString &path);
 
     /** Emitted when an error occurred during import/export task */
     void backupTaskFailed(const QString &message);
@@ -103,7 +107,7 @@ signals:
 
 private slots:
     void backupTaskErrorSlot(const QString &message);
-    void backupTaskFinishedSlot(int op);
+    void backupTaskFinishedSlot(int op, const QString &path);
 
 private:
     void createBackupThreadConnections(QThread *thread,

@@ -1,17 +1,18 @@
 CHANGELOG
 
-Version 2.7.2 (unreleased)
-==========================
+Version 2.7.2
+=============
 
+- Added incremental snapshots, verified restores into a separate workspace, recovery points, Record Trash and workspace health checks.
+- Added indexed workspace search, a bounded thumbnail cache, gallery previews, color filters and collection folders.
+- Added an Inspector with incoming links, conditional fields, clipboard batch editing and live calculations based on related records.
+- Redact masked fields in reports, exports, standard record responses and readable SQL views. Stored values remain unencrypted.
 - Copy selected record references for AI chats and resolve several by title or exact reference in one request.
 - Link additional Rowseed databases for read-only reference lookups in Preferences.
 - Include resolved local attachment paths in `get_record` and add `view_image` to the MCP server for direct image viewing.
 - Added 16 new field types (`currency`, `percent`, `duration`, `date_range`, `autonumber`, `tags`, `color`, `barcode`, `code`, `secret`, `uuid`, `lookup`, `rollup`, `button`, `signature`, `subtable`) across the desktop UI, validator, and MCP API.
 - Added Eagle-inspired asset MCP tools (`save_asset_from_url`, `save_web_clip`, `update_tags`, `search_by_color`, `find_duplicates`) and a `Colors` palette field to the Visual Library template.
 - Added a guided **Browser Capture** setup page in Preferences and the **Tools** menu, plus right-click image saving, screenshot capture, and batch page image grabbing in the bundled browser extension.
-
-Version 2.7.1 (unreleased)
-==========================
 
 - Added AI & MCP setup in Preferences with a bundled server, connection check and Codex registration.
 - Show the full patch version in Finder so different builds are easier to identify.

@@ -1,5 +1,12 @@
+#include "../views/cardview/cardview.h"
+#include <QShortcut>
 #include "exploredialog.h"
+#include "../components/databasemanager.h"
+#include <QSqlQuery>
+#include <QToolButton>
+#include <QMenu>
 #include <QCalendarWidget>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QCompleter>
 #include <QFutureWatcher>
@@ -41,6 +48,54 @@ ExploreDialog::ExploreDialog(QWidget *parent) : QDialog(parent)
     scope = new QComboBox;
     scope->setMaximumWidth(260);
     bar->addWidget(scope);
+    auto *savedButton = new QToolButton;
+    savedButton->setPopupMode(QToolButton::InstantPopup);
+    savedButton->setText(tr("Smart folders"));
+    auto *menu = new QMenu(savedButton);
+    savedButton->setMenu(menu);
+    bar->addWidget(savedButton);
+    connect(menu,&QMenu::aboutToShow,this,[this,menu] {
+        menu->clear();
+        menu->addAction(tr("Save workspace search…"),this,[this] {
+            const auto name = QInputDialog::getText(this,tr("Smart folder"),tr("Name")).trimmed();
+            if (name.isEmpty()) return;
+            QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+            if (!q.exec("CREATE TABLE IF NOT EXISTS rowseed_searches(name TEXT PRIMARY KEY,term TEXT,cid INTEGER,mode INTEGER)")) {
+                QMessageBox::warning(this,tr("Smart folders"),tr("Could not create search catalog."));
+                return;
+            }
+            q.prepare("INSERT INTO rowseed_searches VALUES(?,?,?,?)");
+            q.addBindValue(name);
+            q.addBindValue(search->text());
+            q.addBindValue(scope->currentData());
+            q.addBindValue(tabs->currentIndex());
+            if (!q.exec()) QMessageBox::warning(this,tr("Smart folders"),tr("Could not save. Choose a unique name."));
+        });
+        QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+        if (!q.exec("SELECT name,term,cid,mode FROM rowseed_searches ORDER BY name COLLATE NOCASE")) return;
+        while (q.next()) {
+            const auto name = q.value(0).toString(), term = q.value(1).toString();
+            const int cid = q.value(2).toInt(), mode = q.value(3).toInt();
+            auto *folder = menu->addMenu(name);
+            folder->addAction(tr("Open"),this,[this,term,cid,mode] {
+                const int pos = scope->findData(cid);
+                if (pos < 0) {
+                    summary->setText(tr("The saved collection is empty or unavailable."));
+                    return;
+                }
+                search->setText(term);
+                scope->setCurrentIndex(pos);
+                tabs->setCurrentIndex(mode);
+                refresh();
+            });
+            folder->addAction(tr("Remove shortcut"),this,[name] {
+                QSqlQuery remove(DatabaseManager::getInstance().getDatabase());
+                remove.prepare("DELETE FROM rowseed_searches WHERE name=?");
+                remove.addBindValue(name);
+                remove.exec();
+            });
+        }
+    });
     layout->addLayout(bar);
 
     tabs = new QTabBar;
@@ -67,6 +122,20 @@ ExploreDialog::ExploreDialog(QWidget *parent) : QDialog(parent)
     tools->addWidget(suggestions);
     connect(suggestions, &QPushButton::clicked, this, &ExploreDialog::suggest);
 #endif
+    auto *color = new QPushButton(tr("Filter color…"));
+    tools->addWidget(color);
+    connect(color, &QPushButton::clicked, this, [this, color] {
+        if (filterColor.isValid()) {
+            filterColor = {};
+            color->setText(tr("Filter color…"));
+        } else {
+            filterColor = QColorDialog::getColor(Qt::white, this, tr("Choose image color"));
+            if (!filterColor.isValid()) return;
+            color->setText(tr("Clear %1").arg(filterColor.name()));
+            if (analyses.isEmpty() && scan->isEnabled()) analyze();
+        }
+        refresh();
+    });
     tools->addStretch();
     layout->addWidget(fileTools);
     auto *content = new QHBoxLayout;
@@ -76,6 +145,16 @@ ExploreDialog::ExploreDialog(QWidget *parent) : QDialog(parent)
     content->addWidget(calendar);
     results = new QTreeWidget;
     results->setObjectName("workspaceResults");
+    auto *preview = new QShortcut(QKeySequence(Qt::Key_Space),results);
+    preview->setContext(Qt::WidgetShortcut);
+    connect(tabs,&QTabBar::currentChanged,preview,[preview](int mode) { preview->setEnabled(mode == Files); });
+    preview->setEnabled(tabs->currentIndex() == Files);
+    connect(preview,&QShortcut::activated,this,[this] {
+        if (auto *item = results->currentItem()) {
+            const auto path = item->data(0,Qt::UserRole+1).toString();
+            if (!path.isEmpty()) CardView::previewUrls(this,{QUrl::fromLocalFile(path)});
+        }
+    });
     results->setRootIsDecorated(false);
     results->setUniformRowHeights(false);
     results->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -106,6 +185,17 @@ ExploreDialog::ExploreDialog(QWidget *parent) : QDialog(parent)
     actions->addWidget(tag, 1);
     apply = new QPushButton(tr("Apply"));
     actions->addWidget(apply);
+    undoTags = new QPushButton(tr("Undo tags"));
+    undoTags->setEnabled(false);
+    actions->addWidget(undoTags);
+    connect(undoTags, &QPushButton::clicked, this, [this] {
+        const auto error = Organizer::undoTags(previousTags);
+        if (error.isEmpty()) {
+            previousTags.clear();
+            undoTags->setEnabled(false);
+        }
+        saved(error);
+    });
     actions->addStretch();
     auto *close = new QPushButton(tr("Close"));
     actions->addWidget(close);
@@ -117,7 +207,7 @@ ExploreDialog::ExploreDialog(QWidget *parent) : QDialog(parent)
 
     auto *timer = new QTimer(this);
     timer->setSingleShot(true);
-    connect(search, &QLineEdit::textChanged, this, [=] { limit = 500; timer->start(120); });
+    connect(search, &QLineEdit::textChanged, this, [=] { limit = 500; timer->start(65); });
     connect(timer, &QTimer::timeout, this, &ExploreDialog::refresh);
     connect(tabs, &QTabBar::currentChanged, this, &ExploreDialog::refresh);
     connect(scope, &QComboBox::currentTextChanged, this, &ExploreDialog::refresh);
@@ -188,7 +278,7 @@ void ExploreDialog::refresh()
     board->setVisible(mode == Board);
     results->setVisible(mode != Board);
     fileTools->setVisible(mode == Files);
-    for (QWidget *widget : QList<QWidget *>{operation, tag, apply, open})
+    for (QWidget *widget : QList<QWidget *>{operation, tag, apply, undoTags, open})
         widget->setVisible(mode != Board);
     open->setEnabled(false);
     apply->setEnabled(false);
@@ -203,9 +293,9 @@ void ExploreDialog::refresh()
     marker.setFontWeight(QFont::Bold);
     marker.setForeground(palette().highlight());
     marker.setFontUnderline(true);
-    for (int i = 0; i < rows.size(); ++i) {
+    for (int i : Organizer::matching(rows, text)) {
         const auto &row = rows.at(i);
-        if ((cid && row.collection != cid) || !row.search.contains(text, Qt::CaseInsensitive))
+        if (cid && row.collection != cid)
             continue;
         if (dates && !row.date.isValid())
             continue;
@@ -249,6 +339,18 @@ void ExploreDialog::refresh()
                 if ((duplicates->isChecked() && count < 2) ||
                         (similar->isChecked() && !analyses.value(reference).similar(data)))
                     continue;
+                if (filterColor.isValid()) {
+                    const auto &image = data.colorSample;
+                    int near = 0;
+                    for (int y = 0; y < image.height(); ++y)
+                        for (int x = 0; x < image.width(); ++x) {
+                            const auto pixel = image.pixelColor(x,y);
+                            if (pixel.alpha() >= 128 && qAbs(pixel.red()-filterColor.red())
+                                + qAbs(pixel.green()-filterColor.green()) + qAbs(pixel.blue()-filterColor.blue()) <= 100)
+                                ++near;
+                        }
+                    if (near < 4) continue;
+                }
                 if (++total > limit)
                     continue;
                 auto *item = new QTreeWidgetItem(results, {f.value(), row.title, data.description,
@@ -366,10 +468,11 @@ void ExploreDialog::editTags()
             return;
     }
     if (selected.size() > 1 && QMessageBox::question(this, tr("Update tags"),
-            tr("Apply to %1 selected records? This cannot be undone.").arg(selected.size()),
+            tr("Apply to %1 selected records?").arg(selected.size()),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
         return;
-    saved(Organizer::editTags(selected, action ? name : QString(), add));
+    saved(Organizer::editTags(selected, action ? name : QString(), add, &previousTags));
+    undoTags->setEnabled(!previousTags.isEmpty());
 }
 
 void ExploreDialog::analyze()
@@ -391,7 +494,9 @@ void ExploreDialog::analyze()
         analyses.clear();
         copies.clear();
         for (int i = 0; i < files.size(); ++i) {
-            const auto data = watch->resultAt(i);
+            auto data = watch->resultAt(i);
+            if (!data.preview.isNull())
+                data.colorSample = data.preview.scaled(8,8,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
             analyses.insert(files.at(i), data);
             if (!data.digest.isEmpty())
                 ++copies[data.digest];

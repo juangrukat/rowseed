@@ -63,6 +63,7 @@ private:
     void loadTemplate();
     void saveTemplate();
     void configurePage(QPrinter &printer) const;
+    friend class GuiSmokeTest;
     QString renderReport(const QPrinter *printer = nullptr);
     bool hasFields() const;
     void print(bool pdf = false, QString pdfOutputPath = QString());

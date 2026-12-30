@@ -10,14 +10,17 @@ namespace Organizer {
 struct Record {
     int collection = 0, id = 0, tagColumn = 0, groupColumn = 0, modified = 0;
     QString name, title, tags, search, group, groupName, dateName;
-    QVariant oldTags, oldGroup;
+    QVariant oldTags, oldGroup, originalTags;
     QDate date;
     QMap<QString, QString> choices;
     QMap<QString, QString> files; // stored path to display name
 };
 
 QList<Record> read(QString &error);
-QString editTags(const QList<Record> &records, QString remove, QString add);
+bool searchIndexReady();
+QList<int> matching(const QList<Record> &rows, const QString &term);
+QString editTags(const QList<Record> &records, QString remove, QString add, QList<Record> *undo = nullptr);
+QString undoTags(const QList<Record> &rows);
 QString move(const Record &record, const QString &choice);
 
 struct Analysis {
@@ -25,6 +28,7 @@ struct Analysis {
     qint64 bytes = 0;
     QSize size;
     QImage preview;
+    QImage colorSample;
     QString description;
     bool similar(const Analysis &other) const;
 };

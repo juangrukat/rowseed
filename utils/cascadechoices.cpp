@@ -45,3 +45,16 @@ QMap<QString, QString> CascadeChoices::paths(const QJsonArray &choices)
     collect(choices, {}, result);
     return result;
 }
+
+QMap<QString, QString> CascadeChoices::labels(const QString &display)
+{
+    if (CascadeChoices::enabled(display))
+        return CascadeChoices::paths(CascadeChoices::tree(display));
+    QMap<QString, QString> labels;
+    for (auto item : MetadataPropertiesParser(display).getValue("items").split(',', Qt::SkipEmptyParts)) {
+        item.replace("\\comma", ",").replace("\\colon", ":").replace("\\semicolon", ";")
+                .replace("\\doublequote", "\"").replace("\\singlequote", "'");
+        labels.insert(QString::number(labels.size()), item);
+    }
+    return labels;
+}

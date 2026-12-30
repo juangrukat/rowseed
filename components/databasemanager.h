@@ -49,6 +49,8 @@ public:
     void optimizeDatabaseSize();
 
     /** Remove all entries from the specified table */
+    bool moveToTrash(int collection, int record, int *entry = nullptr);
+    bool restoreFromTrash(int entry);
     void truncateTable(const QString &tableName);
 
     /** Get the size of the database file in bytes */

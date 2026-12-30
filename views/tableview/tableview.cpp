@@ -1,3 +1,5 @@
+#include "../cardview/cardview.h"
+#include <QKeyEvent>
 /*
  *  Copyright (c) 2012 Giorgio Wicklein <giowckln@gmail.com>
  */
@@ -357,4 +359,14 @@ void TableView::restoreRowSize()
     if (rowSize) {
         verticalHeader->setDefaultSectionSize(defaultRowSize * rowSize);
     }
+}
+
+void TableView::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Space && !event->modifiers() && state() != EditingState
+        && CardView::previewUrls(this,CardView::attachmentUrls(currentIndex()))) {
+        event->accept();
+        return;
+    }
+    QTableView::keyPressEvent(event);
 }

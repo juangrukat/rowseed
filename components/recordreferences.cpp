@@ -1,4 +1,6 @@
 #include "recordreferences.h"
+#include "../utils/metadatapropertiesparser.h"
+#include <QSet>
 #include "databasemanager.h"
 #include "metadataengine.h"
 #include "settingsmanager.h"
@@ -69,6 +71,7 @@ struct Collection {
     int title = 0;
     QMap<int, QString> names;
     QMap<int, int> fields;
+    QSet<int> masked;
     bool load(QSqlDatabase db)
     {
         QSqlQuery q(db);
@@ -76,7 +79,7 @@ struct Collection {
             return false;
         int preferred = 0;
         QMap<int, int> types;
-        static const QRegularExpression key("^col([0-9]+)_(name|type)$");
+        static const QRegularExpression key("^col([0-9]+)_(name|type|display)$");
         while (q.next()) {
             const auto k = q.value(1).toString();
             if (k == "rowseed:library:fields")
@@ -87,13 +90,16 @@ struct Collection {
             const int column = m.captured(1).toInt();
             if (m.captured(2) == "name")
                 names[column] = q.value(2).toString();
-            else {
+            else if (m.captured(2) == "display") {
+                if (MetadataPropertiesParser(q.value(2).toString()).getValue("secret") == "1")
+                    masked.insert(column);
+            } else {
                 fields[column] = q.value(0).toInt();
                 types[column] = q.value(2).toInt();
             }
         }
         for (auto it = types.cbegin(); it != types.cend(); ++it)
-            if (it.value() == MetadataEngine::TextType && (!title || fields.value(it.key()) == preferred))
+            if (!masked.contains(it.key()) && it.value() == MetadataEngine::TextType && (!title || fields.value(it.key()) == preferred))
                 title = it.key();
         return !q.lastError().isValid();
     }
@@ -162,7 +168,7 @@ QJsonObject describe(const Collection &c, const QSqlQuery &q, const QString &wor
     QJsonArray fields;
     for (auto it = c.fields.cbegin(); it != c.fields.cend(); ++it) {
         fields.append(QJsonObject{{"field_id", it.value()}, {"name", c.names.value(it.key())},
-                                  {"value", q.isNull(it.key()) ? QJsonValue(QJsonValue::Null)
+                                  {"value", c.masked.contains(it.key()) || q.isNull(it.key()) ? QJsonValue(QJsonValue::Null)
                                                                : QJsonValue::fromVariant(q.value(it.key()))}});
     }
     const auto revision = digest(QJsonDocument(QJsonArray{c.name, c.table, fields}).toJson(QJsonDocument::Compact));

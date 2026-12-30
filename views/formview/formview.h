@@ -356,6 +356,8 @@ private:
     void setupViewFonts();
 
     FormLayoutMatrix *m_formLayoutMatrix;         /**< Layout holder for form widgets */
+    bool m_hasRelations = false;
+    QMap<int, QPair<int, QString>> m_conditions;
     QList<AbstractFormWidget*> m_formWidgetList;  /**< A list of all form widgets     */
     QList<QPropertyAnimation*> m_animationList;   /**< A list with queued animation   */
     int m_widthUnitPx;                    /**< Define how many pixels one width layout unit

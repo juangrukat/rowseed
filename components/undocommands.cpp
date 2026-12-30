@@ -13,6 +13,7 @@
 #include "../views/formview/formview.h"
 #include "../utils/metadatapropertiesparser.h"
 #include "alarmmanager.h"
+#include "databasemanager.h"
 
 #include <QtCore/QAbstractItemModel>
 
@@ -344,175 +345,63 @@ void ModRecordCommand::handleEditTriggers(const QVariant &data)
 // NewRecordCommand
 //-----------------------------------------------------------------------------
 
-NewRecordCommand::NewRecordCommand() : m_avoidConstructorRedo(true)
+NewRecordCommand::NewRecordCommand(int collection, int record, QUndoCommand *parent) :
+    QUndoCommand(parent), m_collection(collection), m_record(record)
 {
     setText(QObject::tr("record creation"));
 }
 
-NewRecordCommand::~NewRecordCommand()
-{
-
-}
+NewRecordCommand::~NewRecordCommand() = default;
 
 void NewRecordCommand::undo()
 {
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (!model) return;
-
-    QModelIndex index;
-    while (model->canFetchMore(index))
-        model->fetchMore(index);
-
-    int rowCount = model->rowCount();
-
-    //delete last record
-    model->removeRow(rowCount - 1);
+    if (m_entry || !DatabaseManager::getInstance().moveToTrash(m_collection,m_record,&m_entry)) return;
+    if (auto *model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel()))
+        model->select();
 }
 
 void NewRecordCommand::redo()
 {
-    //since redo() is called automatically from constructor
-    //use this to prevent the call
-    if (m_avoidConstructorRedo) {
-        m_avoidConstructorRedo = false;
-        return;
-    }
-
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (!model) return;
-
-    //add new record
-    //assuming StandardModel only
-    StandardModel *sModel = qobject_cast<StandardModel*>(model);
-    if (sModel) {
-        sModel->addRecord();
-    }
+    if (!m_entry || !DatabaseManager::getInstance().restoreFromTrash(m_entry)) return;
+    m_entry = 0;
+    if (auto *model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel()))
+        model->select();
 }
-
 
 //-----------------------------------------------------------------------------
 // DeleteRecordCommand
 //-----------------------------------------------------------------------------
 
-DeleteRecordCommand::DeleteRecordCommand(int row, QUndoCommand *parent) :
+DeleteRecordCommand::DeleteRecordCommand(int collection, int record, int entry, QUndoCommand *parent) :
     QUndoCommand(parent), m_avoidConstructorRedo(true),
-    m_rowToDelete(row)
+    m_collection(collection), m_record(record), m_entry(entry)
 {
     setText(QObject::tr("record deletion"));
-
-    //save old data
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (model) {
-        QModelIndex index;
-        while (model->canFetchMore(index))
-            model->fetchMore(index);
-
-        for (int i = 1; i < model->columnCount(); i++) { //1 cause 0 is _id
-            index = model->index(m_rowToDelete, i);
-            m_dataList.append(index.data());
-        }
-    }
 }
 
-DeleteRecordCommand::~DeleteRecordCommand()
-{
-
-}
+DeleteRecordCommand::~DeleteRecordCommand() = default;
 
 void DeleteRecordCommand::undo()
 {
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (!model) return;
-
-    QModelIndex index;
-    while (model->canFetchMore(index))
-        model->fetchMore(index);
-    int rowCount = model->rowCount();
-
-    //insert row again at the end
-    model->insertRow(rowCount++);
-    index = model->index(rowCount - 1, 0);
-
-    //set old data
-    for (int i = 1; i < model->columnCount(); i++) {
-        index = model->index(index.row(), i);
-        model->setData(index, m_dataList.at(i-1)); //-1 cause list starts at 0
-                                                   //but column at 1 (0 is _id)
+    m_restored = DatabaseManager::getInstance().restoreFromTrash(m_entry);
+    if (m_restored) {
+        if (auto *model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel()))
+            model->select();
     }
-
-    model->submit();
 }
 
 void DeleteRecordCommand::redo()
 {
-    //since redo() is called automatically from constructor
-    //use this to prevent the call
     if (m_avoidConstructorRedo) {
         m_avoidConstructorRedo = false;
         return;
     }
-
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (!model) return;
-
-    QModelIndex index;
-    while (model->canFetchMore(index))
-        model->fetchMore(index);
-    int rowCount = model->rowCount();
-
-    model->removeRow(rowCount - 1); //delete last record
-}
-
-
-//-----------------------------------------------------------------------------
-// DuplicateRecordCommand
-//-----------------------------------------------------------------------------
-
-DuplicateRecordCommand::DuplicateRecordCommand(int row, QUndoCommand *parent) :
-    QUndoCommand(parent), m_avoidConstructorRedo(true),
-    m_rowToDuplicate(row)
-{
-    setText(QObject::tr("record duplication"));
-}
-
-DuplicateRecordCommand::~DuplicateRecordCommand()
-{
-
-}
-
-void DuplicateRecordCommand::undo()
-{
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (!model) return;
-
-    QModelIndex index;
-    while (model->canFetchMore(index))
-        model->fetchMore(index);
-    int rowCount = model->rowCount();
-
-    model->removeRow(rowCount - 1); //delete last record
-}
-
-void DuplicateRecordCommand::redo()
-{
-    //since redo() is called automatically from constructor
-    //use this to prevent the call
-    if (m_avoidConstructorRedo) {
-        m_avoidConstructorRedo = false;
-        return;
-    }
-
-    QAbstractItemModel *model = MainWindow::getCurrentModel();
-    if (!model) return;
-
-    //duplicate record
-    //assuming StandardModel only
-    StandardModel *sModel = qobject_cast<StandardModel*>(model);
-    if (sModel) {
-        sModel->duplicateRecord(m_rowToDuplicate);
+    if (m_restored && DatabaseManager::getInstance().moveToTrash(m_collection,m_record,&m_entry)) {
+        m_restored = false;
+        if (auto *model = qobject_cast<StandardModel *>(MainWindow::getCurrentModel()))
+            model->select();
     }
 }
-
 
 //-----------------------------------------------------------------------------
 // FormLayoutChangeCommand

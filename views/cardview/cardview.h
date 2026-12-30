@@ -11,10 +11,13 @@ public:
     explicit CardView(QWidget *parent = nullptr);
     void setModel(QAbstractItemModel *model) override;
 
+    static QList<QUrl> attachmentUrls(const QModelIndex &index);
+    static bool previewUrls(QWidget *parent, const QList<QUrl> &urls);
     void setCardWidth(int width);
     int cardWidth() const { return m_width; }
 
 protected:
+    void startDrag(Qt::DropActions actions) override;
     void mousePressEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
@@ -23,6 +26,7 @@ signals:
     void favoriteRequested(const QModelIndex &field);
 
 private:
+    bool previewCurrent();
     int m_width = 232;
 };
 

@@ -13,6 +13,15 @@
 #include <QDialogButtonBox>
 #include <QInputDialog>
 #include <QListWidget>
+#include <QTextBrowser>
+#include <QSqlQuery>
+#include <QSqlDriver>
+#include <QtConcurrent>
+#include <QFutureWatcher>
+#include <atomic>
+#include <QCryptographicHash>
+#include "../utils/metadatapropertiesparser.h"
+#include "../utils/cascadechoices.h"
 #include <QLineEdit>
 #include <QLabel>
 #include <QHeaderView>
@@ -46,6 +55,7 @@
 #include "field_widgets/addfielddialog.h"
 #include "preferencesdialog.h"
 #include "backupdialog.h"
+#include "../components/backupmanager.h"
 #include "printdialog.h"
 #include "exportdialog.h"
 #include "importdialog.h"
@@ -58,13 +68,14 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QJsonArray>
+#include "../components/workspaceapi.h"
 #include "../components/recordreferences.h"
 #include <QtWidgets/QFileDialog>
 #include <QtCore/QDateTime>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
-#include <QtCore/QProcess>
 #include <QtWidgets/QToolBar>
 #include <QtWidgets/QDockWidget>
 #include <QtWidgets/QMenu>
@@ -128,10 +139,14 @@ MainWindow::MainWindow(QWidget *parent)
     setMinimumHeight(500);
 
     checkDonationSuggestion();
+    auto *daily = new QTimer(this);
+    connect(daily,&QTimer::timeout,this,[this] { performAutoBackup(true); });
+    daily->start(24 * 60 * 60 * 1000);
 }
 
 MainWindow::~MainWindow()
 {
+    m_snapshot.waitForFinished();
     detachModelFromViews();
     detachCollectionModelView();
     delete m_settingsManager;
@@ -205,9 +220,27 @@ void MainWindow::importLibraryFiles(const QStringList &paths)
         return;
     const int id = m_metadataEngine->getCurrentCollectionId();
     setFocus();
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const auto error = FileManager().importLibraryFiles(id, paths);
-    QApplication::restoreOverrideCursor();
+    auto copy = [this](const QStringList &sources, const QStringList &destinations) {
+        QProgressDialog progress(tr("Copying attachments…"),tr("Cancel"),0,sources.size(),this);
+        progress.setWindowModality(Qt::ApplicationModal);
+        progress.setAutoClose(false);
+        progress.setAutoReset(false);
+        std::atomic_bool cancelled{false};
+        QFutureWatcher<bool> watcher;
+        connect(&progress,&QProgressDialog::canceled,&watcher,[&cancelled]{ cancelled = true; });
+        connect(&watcher,&QFutureWatcher<bool>::finished,&progress,&QDialog::accept);
+        watcher.setFuture(QtConcurrent::run([&] {
+            for (int i = 0; i < sources.size(); ++i) {
+                if (cancelled || !QFile::copy(sources.at(i),destinations.at(i))) return false;
+                QMetaObject::invokeMethod(&progress, [i,&progress]{ progress.setValue(i+1); },Qt::QueuedConnection);
+            }
+            return true;
+        }));
+        progress.exec();
+        watcher.waitForFinished();
+        return !cancelled && watcher.result();
+    };
+    const auto error = FileManager().importLibraryFiles(id, paths, nullptr, copy);
     if (!error.isEmpty()) {
         QMessageBox::warning(this, tr("Import files"), error);
         return;
@@ -228,7 +261,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
     //actions before shutting down
     saveSettings();
-    performAutoBackup();
+    if (!m_switchingWorkspace) performAutoBackup();
 
     event->accept();
 }
@@ -453,12 +486,16 @@ void MainWindow::switchWorkspace(const QString &dirPath)
     while (recents.size() > 8)
         recents.removeLast();
     m_settingsManager->saveProperty("recentWorkspaces", "general", recents);
-    m_settingsManager->saveCustomDatabaseDir(clean);
-
+    setFocus();
     saveSettings();
     performAutoBackup();
-    QProcess::startDetached(QCoreApplication::applicationFilePath(), {});
-    qApp->quit();
+    m_settingsManager->saveCustomDatabaseDir(clean);
+    if (QDir(m_settingsManager->restoreCustomDatabaseDir()) != QDir(clean)) {
+        QMessageBox::warning(this,tr("Switch Workspace"),tr("Could not save workspace selection."));
+        return;
+    }
+    m_switchingWorkspace = true;
+    emit workspaceSwitchRequested();
 }
 
 void MainWindow::populateWorkspaceMenu()
@@ -484,25 +521,48 @@ void MainWindow::populateWorkspaceMenu()
     }
 }
 
-void MainWindow::performAutoBackup()
+void MainWindow::performAutoBackup(bool scheduled)
 {
+    if (scheduled && m_snapshot.isRunning()) return;
     const QVariant pref = m_settingsManager->restoreProperty("autoBackupOnQuit", "backup");
     if (pref.isValid() && !pref.toBool())
         return;
     const QString dbPath = DatabaseManager::getInstance().getDatabasePath();
     if (!QFileInfo::exists(dbPath))
         return;
-    const QString backupDir = QFileInfo(dbPath).dir().path() + "/backups";
-    QDir().mkpath(backupDir);
-    const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
-    const QString dest = backupDir + "/rowseed-" + stamp + ".db";
-    QFile::copy(dbPath, dest);
-
-    // keep only the 5 most recent automatic backups
-    QDir dir(backupDir);
-    const QFileInfoList backups = dir.entryInfoList({"rowseed-*.db"}, QDir::Files, QDir::Name | QDir::Reversed);
-    for (int i = 5; i < backups.size(); ++i)
-        QFile::remove(backups.at(i).absoluteFilePath());
+    const QString location = m_settingsManager->restoreProperty("destination","backup").toString();
+    const auto key = QCryptographicHash::hash(dbPath.toUtf8(),QCryptographicHash::Sha256).toHex().left(16);
+    const QString backupDir = location.isEmpty() ? QFileInfo(dbPath).dir().filePath("backups")
+        : QDir(location).filePath("Rowseed-" + QString::fromLatin1(key));
+    const int retention = m_settingsManager->restoreProperty("retention","backup").toInt();
+    auto run = [dbPath,backupDir,location,retention] {
+        if (!location.isEmpty() && !QDir(location).exists())
+            return tr("Backup destination unavailable. Check %1").arg(backupDir);
+        return BackupManager::automaticSnapshot(dbPath,backupDir,retention > 0 ? retention : 5);
+    };
+    if (scheduled) {
+        m_backupStatus->setText(tr("Backing up…"));
+        m_snapshot.setFuture(QtConcurrent::run(run));
+        return;
+    }
+    QFutureWatcher<QString> pending;
+    QProgressDialog progress(tr("Saving workspace backup…"),QString(),0,0,this);
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setCancelButton(nullptr);
+    progress.setMinimumDuration(300);
+    auto waitForBackup = [](QFutureWatcher<QString> &watcher) {
+        QEventLoop wait;
+        connect(&watcher,&QFutureWatcher<QString>::finished,&wait,&QEventLoop::quit);
+        if (!watcher.isFinished()) wait.exec(QEventLoop::ExcludeUserInputEvents);
+    };
+    progress.setValue(0);
+    if (m_snapshot.isRunning()) waitForBackup(m_snapshot);
+    pending.setFuture(QtConcurrent::run(run));
+    waitForBackup(pending);
+    progress.close();
+    const auto error = pending.result();
+    if (!error.isEmpty()) QMessageBox::warning(this,tr("Automatic backup failed"),error);
+    else m_settingsManager->saveProperty("last-" + QString::fromLatin1(key),"backup",QDateTime::currentDateTime());
 }
 
 void MainWindow::fullscreenActionTriggered()
@@ -623,11 +683,15 @@ void MainWindow::newRecordActionTriggered()
         if (!sModel->filter().isEmpty())
             sModel->setFilter(""); //clear filter
 
-        sModel->addRecord(); //add e new empty record
+        const int created = sModel->addRecord();
+        if (!created) {
+            QMessageBox::warning(this,tr("New record"),tr("Could not create the record."));
+            return;
+        }
         int realRowCount = sModel->realRowCount();
 
         //create undo action
-        QUndoCommand *cmd = new NewRecordCommand;
+        QUndoCommand *cmd = new NewRecordCommand(m_metadataEngine->getCurrentCollectionId(),created);
         m_undoStack->push(cmd);
 
         statusBar()->showMessage(tr("New record created"));
@@ -673,11 +737,14 @@ void MainWindow::duplicateRecordActionTriggered()
         if (index.isValid()) {
             m_formView->setFocus(); //clear focus from form widgets to avoid edit events
 
-            //create undo action
-            QUndoCommand *cmd = new DuplicateRecordCommand(row);
+            const int created = sModel->duplicateRecord(row);
+            if (!created) {
+                QMessageBox::warning(this,tr("Duplicate record"),tr("Could not duplicate the record."));
+                return;
+            }
+            auto *cmd = new NewRecordCommand(m_metadataEngine->getCurrentCollectionId(),created);
+            cmd->setText(tr("record duplication"));
             m_undoStack->push(cmd);
-
-            sModel->duplicateRecord(row); //add duplicated record of row
             int realRowCount = sModel->realRowCount();
             statusBar()->showMessage(tr("Record %1 duplicated").arg(row+1));
 
@@ -743,13 +810,13 @@ void MainWindow::duplicateRecordActionTriggered()
                                         .arg(progress)
                                         .arg(rowsSize));
 
-            if (canUndo) {
-                //create child undo command
-                new DuplicateRecordCommand(row, mainUndoCommand);
+            const int created = sModel->duplicateRecord(row);
+            if (!created) {
+                --progress;
+                break;
             }
-
-            //duplicate
-            sModel->duplicateRecord(row);
+            if (canUndo)
+                new NewRecordCommand(m_metadataEngine->getCurrentCollectionId(),created,mainUndoCommand);
         }
         DatabaseManager::getInstance().endTransaction();
         m_currentModel->blockSignals(false);
@@ -768,9 +835,9 @@ void MainWindow::duplicateRecordActionTriggered()
         statusBar()->showMessage(tr("%1 record(s) duplicated").arg(progress));
 
         //select first duplicate
-        StandardModel::fetchThrough(m_currentModel, realRowCount - rows.size());
+        StandardModel::fetchThrough(m_currentModel, realRowCount - progress);
         m_formView->selectionModel()->setCurrentIndex(
-                    m_currentModel->index(realRowCount - rows.size(), 1),
+                    m_currentModel->index(realRowCount - progress, 1),
                     QItemSelectionModel::SelectCurrent);
     }
 
@@ -808,21 +875,16 @@ void MainWindow::deleteRecordActionTriggered()
         if (index.isValid()) {
             m_formView->setFocus(); //clear focus from form widgets to avoid edit events
 
-            //create undo action
-            QUndoCommand *cmd = new DeleteRecordCommand(index.row());
-            m_undoStack->push(cmd);
-
-            //remove
-            m_currentModel->removeRow(index.row());
-
-            //FIXME: temporary workaround for Qt5
-            //views should atomatically update but don't
-            //needs investigation
-            //update views (hard way)
-            //reattachModelToViews(); //no longer needed because StandardModel::rowsDeleted
-                                      //gets connected in attachModelToViews
-
-            statusBar()->showMessage(tr("Record %1 deleted").arg(index.row()+1));
+            const int cid = m_metadataEngine->getCurrentCollectionId();
+            const int id = index.data().toInt();
+            int entry = 0;
+            if (!DatabaseManager::getInstance().moveToTrash(cid,id,&entry)) {
+                QMessageBox::warning(this,tr("Record Trash"),tr("Could not move this record to Trash."));
+                return;
+            }
+            m_undoStack->push(new DeleteRecordCommand(cid,id,entry));
+            reattachModelToViews(cid);
+            statusBar()->showMessage(tr("Record %1 moved to Trash").arg(id));
         }
     } else { //table view
         QModelIndexList indexes = m_tableView->selectionModel()->selectedIndexes();
@@ -851,8 +913,7 @@ void MainWindow::deleteRecordActionTriggered()
         } else {
             //ask for confirmation
             QMessageBox box(QMessageBox::Question, tr("Delete Record"),
-                            tr("Are you sure you want to delete all selected records?"
-                               "<br><br><b>Warning:</b> This cannot be undone!"),
+                            tr("Move selected records to Record Trash? Restore individual records from the File menu."),
                             QMessageBox::Yes | QMessageBox::No,
                             this);
             box.setDefaultButton(QMessageBox::Yes);
@@ -880,7 +941,16 @@ void MainWindow::deleteRecordActionTriggered()
 
         //remove selected rows
         m_currentModel->blockSignals(true); //speed up
-        DatabaseManager::getInstance().beginTransaction(); //speed up writes
+        auto &manager = DatabaseManager::getInstance();
+        auto db = manager.getDatabase();
+        const int cid = m_metadataEngine->getCurrentCollectionId();
+        if (!db.transaction()) {
+            delete mainUndoCommand;
+            m_currentModel->blockSignals(false);
+            QMessageBox::warning(this,tr("Record Trash"),tr("Could not start a transaction."));
+            return;
+        }
+        bool ok = true;
 
         //sort rows in a list so that removing from bottom to top works
         QList<int> rowList = rows.values();
@@ -899,16 +969,21 @@ void MainWindow::deleteRecordActionTriggered()
                                         .arg(rowListSize));
             int r = rowList.at(i);
 
-            if (canUndo) {
-                //create child undo command
-                new DeleteRecordCommand(r, mainUndoCommand);
+            const int record = m_currentModel->index(r,0).data().toInt();
+            int entry = 0;
+            if (!manager.moveToTrash(cid,record,&entry)) {
+                ok = false;
+                break;
             }
-
-            //remove
-            m_currentModel->removeRow(r);
+            if (canUndo) new DeleteRecordCommand(cid,record,entry,mainUndoCommand);
         }
-        DatabaseManager::getInstance().endTransaction();
         m_currentModel->blockSignals(false);
+        if (!ok || progressDialog.wasCanceled() || !db.commit()) {
+            db.rollback();
+            delete mainUndoCommand;
+            QMessageBox::information(this,tr("Record Trash"),tr("Deletion stopped. No records were removed."));
+            return;
+        }
 
         if (canUndo) {
             //setup main undo command
@@ -968,6 +1043,11 @@ void MainWindow::deleteAllRecordsActionTriggered()
     if (r == QMessageBox::No) return;
 
     int id = m_metadataEngine->getCurrentCollectionId();
+    const auto failure = BackupManager::recoveryPoint("before-clear");
+    if (!failure.isEmpty()) {
+        QMessageBox::warning(this, tr("Cannot create recovery point"), failure);
+        return;
+    }
     m_metadataEngine->deleteAllRecords(id);
 
     //update views (hard way)
@@ -988,6 +1068,16 @@ void MainWindow::optimizeDbSizeActionTriggered()
 
     FileManager fm(this);
 
+    QSqlQuery trash(DatabaseManager::getInstance().getDatabase());
+    if (trash.exec("SELECT 1 FROM rowseed_trash LIMIT 1") && trash.next()) {
+        QMessageBox::information(this, tr("Record Trash"), tr("File cleanup is unavailable while deleted records may need attachments."));
+        return;
+    }
+    const auto failure = BackupManager::recoveryPoint("before-cleanup");
+    if (!failure.isEmpty()) {
+        QMessageBox::warning(this, tr("Cannot create recovery point"), failure);
+        return;
+    }
     //remove orphan file ids from database
     //(orphans are files that are in database but not used in any records)
     QStringList orphanFileIds = fm.orphanDatabaseFileList();
@@ -1148,19 +1238,17 @@ void MainWindow::deleteFieldActionTriggered()
         if (r == QMessageBox::No) return;
     }
 
-    // Read the references before columns shift. A failed schema change must
-    // leave the original records, attachments and alarms usable.
+    const auto error = BackupManager::recoveryPoint("before-field-delete");
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("Cannot create recovery point"), error);
+        return;
+    }
     const int collection = m_metadataEngine->getCurrentCollectionId();
     const auto type = m_metadataEngine->getFieldType(fieldId);
-    QStringList files;
-    if (type == MetadataEngine::ImageType || type == MetadataEngine::FilesType)
-        files = m_metadataEngine->getAllCollectionContentFiles(collection, fieldId);
     if (!m_metadataEngine->deleteField(fieldId)) {
         QMessageBox::warning(this, tr("Delete field"), tr("Could not delete the field."));
         return;
     }
-    if (!files.isEmpty())
-        m_metadataEngine->removeContentFile(files);
     if (type == MetadataEngine::DateType)
         AlarmManager(this).removeAllAlarms(collection, fieldId);
 
@@ -1455,29 +1543,10 @@ void MainWindow::selectAllActionTriggered()
 
 void MainWindow::backupActionTriggered()
 {
-    //detach views
-    detachModelFromViews();
-    detachCollectionModelView();
-    int id = m_metadataEngine->getCurrentCollectionId();
-
+    setFocus();
     BackupDialog dialog(this);
-    dialog.exec();
-
-    //if backup restored, restart
-    if (dialog.backupRestored()) {
-        QMessageBox box(QMessageBox::Information, tr("Software Restart"),
-                        tr("Software restart required! "
-                           "Please restart %1 manually.").arg(DefinitionHolder::NAME),
-                        QMessageBox::NoButton,
-                        this);
-        box.setWindowModality(Qt::WindowModal);
-        box.exec();
-        qApp->quit();
-    } else {
-        //attach views
-        attachCollectionModelView();
-        m_metadataEngine->setCurrentCollectionId(id);
-    }
+    if (dialog.exec() == QDialog::Accepted && !dialog.backupRestored().isEmpty())
+        switchWorkspace(dialog.backupRestored());
 }
 
 void MainWindow::printActionTriggered()
@@ -1961,6 +2030,170 @@ void MainWindow::createDockWidget()
     m_dockContainerWidget->setWidget(m_dockWidget);
 
     addDockWidget(Qt::LeftDockWidgetArea, m_dockContainerWidget);
+    m_inspector = new QDockWidget(tr("Inspector"), this);
+    m_inspector->setObjectName("recordInspector");
+    auto *details = new QTextBrowser(m_inspector);
+    details->setFrameShape(QFrame::NoFrame);
+    details->document()->setDocumentMargin(18);
+    details->setMinimumWidth(245);
+    details->setOpenLinks(false);
+    connect(details, &QTextBrowser::anchorClicked, this, [this](const QUrl &url) {
+        if (url.scheme() != "record") return;
+        const int cid = url.path().section('/',0,0).toInt();
+        const int row = url.path().section('/',1,1).toInt();
+        if (cid < 1 || row < 1) return;
+        m_viewToolBar->setSearchText({});
+        showRecordfromAlarm(cid,1,row);
+    });
+    m_inspector->setWidget(details);
+    addDockWidget(Qt::RightDockWidgetArea, m_inspector);
+    m_inspector->hide();
+    connect(m_inspector, &QDockWidget::visibilityChanged, this, &MainWindow::refreshInspector);
+}
+
+void MainWindow::refreshInspector()
+{
+    if (!m_inspector || !m_inspector->isVisible()) return;
+    auto *details = static_cast<QTextBrowser *>(m_inspector->widget());
+    const auto current = m_tableView->currentIndex();
+    if (!current.isValid() || current.model() != m_currentModel) {
+        details->setPlainText(tr("Select a record to see its details."));
+        return;
+    }
+    const int cid = m_metadataEngine->getCurrentCollectionId();
+    const int rowId = current.sibling(current.row(),0).data().toInt();
+    const auto derived = WorkspaceApi::derivedValues(cid,rowId);
+    QString html = QString("<h3>%1</h3>").arg(m_metadataEngine->getCurrentCollectionName().toHtmlEscaped());
+    for (int col = 1; col < m_currentModel->columnCount(); ++col) {
+        const auto display = m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, col);
+        const MetadataPropertiesParser props(display);
+        if (props.getValue("secret") == "1") continue;
+        const auto type = m_metadataEngine->getFieldType(col);
+        QString value = derived.value(col,current.sibling(current.row(), col).data()).toString();
+        if (value.isEmpty()) continue;
+        if (type == MetadataEngine::ImageType || type == MetadataEngine::FilesType) {
+            QStringList names;
+            for (const auto &id : value.split(',', Qt::SkipEmptyParts)) {
+                QString name, stored, dir;
+                QDateTime date;
+                if (m_metadataEngine->getContentFile(id.toInt(), name, stored, date, dir))
+                    names << name;
+            }
+            value = names.join(", ");
+        } else if (type == MetadataEngine::ComboboxType) {
+            const auto labels = CascadeChoices::labels(display);
+            QStringList text;
+            for (const auto &id : value.split(',', Qt::SkipEmptyParts))
+                text << labels.value(id, id);
+            value = text.join(", ");
+        } else if (type == MetadataEngine::CheckboxType) {
+            value = value.toInt() ? tr("Yes") : tr("No");
+        }
+        html += QString("<p><small><b>%1</b></small><br>%2</p>")
+            .arg(m_metadataEngine->getFieldName(col).toHtmlEscaped(),
+                 value.left(2000).toHtmlEscaped().replace('\n', "<br>"));
+    }
+    const auto db = DatabaseManager::getInstance().getDatabase();
+    QStringList links;
+    QSqlQuery schema(db);
+    const int version = schema.exec("PRAGMA schema_version") && schema.next() ? schema.value(0).toInt() : -1;
+    if ((version < 0 || version != m_linkSchema) && schema.exec("SELECT _id,name,table_name FROM collections")) {
+        m_backlinks.clear();
+        m_linkSchema = version;
+        while (schema.next()) {
+            const auto table = schema.value(2).toString();
+            QSqlQuery fields(db);
+            if (!fields.exec("SELECT key,value FROM " + db.driver()->escapeIdentifier(table + "_metadata",QSqlDriver::TableName)
+                             + " WHERE key GLOB 'col[0-9]*_display' AND value LIKE '%linkCollection:%'")) continue;
+            while (fields.next()) {
+                const MetadataPropertiesParser props(fields.value(1).toString());
+                const int target = props.getValue("linkCollection").toInt();
+                const int col = fields.value(0).toString().section('_',0,0).mid(3).toInt();
+                if (target && col && props.getValue("link") == "1")
+                    m_backlinks.insert(target,Backlink{schema.value(0).toInt(),col,
+                        db.driver()->escapeIdentifier(table,QSqlDriver::TableName),schema.value(1).toString()});
+            }
+        }
+    }
+    for (const auto &edge : m_backlinks.values(cid)) {
+        QSqlQuery refs(db);
+        refs.prepare(QString("SELECT _id FROM %1 WHERE CAST(\"%2\" AS INTEGER)=? ORDER BY _id LIMIT 20")
+                         .arg(edge.table).arg(edge.column));
+        refs.addBindValue(rowId);
+        if (refs.exec()) while (refs.next())
+            links << QString("<a href='record:%1/%2'>%3 · #%2</a>")
+                        .arg(edge.collection).arg(refs.value(0).toInt()).arg(edge.name.toHtmlEscaped());
+    }
+    if (!links.isEmpty()) html += "<h4>" + tr("Linked from") + "</h4>" + links.join("<br>");
+    details->setHtml(html);
+}
+
+void MainWindow::pasteRows(bool fill)
+{
+    if (!m_currentModel || m_safeEditModeAction->isChecked()) return;
+    setFocus();
+    const int cid = m_metadataEngine->getCurrentCollectionId();
+    int first = qMax(1, m_tableView->currentIndex().column());
+    if (fill) {
+        first = m_currentModel->columnCount();
+        for (const auto &cell : m_tableView->selectionModel()->selectedIndexes())
+            if (cell.column() > 0) first = qMin(first,cell.column());
+        if (first == m_currentModel->columnCount()) return;
+    }
+    auto lines = QApplication::clipboard()->text().replace("\r\n", "\n").split('\n');
+    if (!lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+    if (lines.isEmpty() || lines.size() > 1000 || (fill && lines.size() != 1)) {
+        QMessageBox::warning(this, tr("Paste"), tr("Copy up to 1,000 tab-separated rows, or one row to fill a selection."));
+        return;
+    }
+    QJsonArray rows;
+    const int width = lines.first().count('\t')+1;
+    for (const auto &line : lines) {
+        const auto cells = line.split('\t');
+        if (cells.size() != width || first + width > m_currentModel->columnCount()) {
+            QMessageBox::warning(this, tr("Paste"), tr("Each row must have the same width and fit from the current column."));
+            return;
+        }
+        QJsonObject values;
+        for (int i = 0; i < width; ++i)
+            values.insert(QString::number(m_metadataEngine->stableFieldId(cid, first+i)), cells.at(i));
+        if (fill) {
+            QSet<int> ids;
+            for (const auto &idx : m_tableView->selectionModel()->selectedIndexes())
+                ids.insert(idx.sibling(idx.row(), 0).data().toInt());
+            for (int id : ids) rows.append(QJsonObject{{"record_id", id},{"values", values}});
+        } else rows.append(QJsonObject{{"values", values}});
+    }
+    QJsonObject params{{"collection_id", cid},{"rows", rows}};
+    const auto call = [&](const QString &method) {
+        return WorkspaceApi::execute({{"version",1},{"method",method},{"params",params}}).body;
+    };
+    const auto preview = call("preview_batch");
+    if (!preview.contains("result")) {
+        QMessageBox::warning(this, tr("Paste"), preview.value("error").toObject().value("message").toString());
+        return;
+    }
+    if (QMessageBox::question(this, tr("Review paste"),
+            (fill ? tr("Update %1 selected records in %2 starting at %3?") :
+                    tr("Add %1 records to %2 starting at %3?"))
+                .arg(rows.size()).arg(m_metadataEngine->getCurrentCollectionName(),
+                                      m_metadataEngine->getFieldName(first)),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) return;
+    if (fill) {
+        const auto failure = BackupManager::recoveryPoint("before-fill");
+        if (!failure.isEmpty()) {
+            QMessageBox::warning(this, tr("Cannot create recovery point"), failure);
+            return;
+        }
+    }
+    params.insert("preview_token", preview.value("result").toObject().value("preview_token"));
+    const auto applied = call("apply_batch");
+    if (applied.contains("error")) {
+        QMessageBox::warning(this, tr("Paste"), applied.value("error").toObject().value("message").toString());
+        return;
+    }
+    refreshWorkspace(cid, false);
+    statusBar()->showMessage(tr("%1 records saved").arg(rows.size()), 5000);
 }
 
 void MainWindow::createMenu()
@@ -1978,6 +2211,62 @@ void MainWindow::createMenu()
     connect(m_workspaceMenu, &QMenu::aboutToShow, this, &MainWindow::populateWorkspaceMenu);
     m_fileMenu->addSeparator();
     m_fileMenu->addAction(m_backupAction);
+    m_fileMenu->addAction(tr("Record Trash…"), this, [this] {
+        auto &manager = DatabaseManager::getInstance();
+        QSqlQuery q(manager.getDatabase());
+        QStringList choices;
+        QList<int> entries;
+        if (q.exec("SELECT t.id,c.name,t.record_id,t.removed FROM rowseed_trash t LEFT JOIN collections c "
+                   "ON c._id=t.collection_id AND c.table_name=t.source ORDER BY t.id DESC")) {
+            while (q.next()) {
+                choices << tr("%1 · %2 · record %3 · %4 UTC").arg(q.value(0).toString(), q.value(1).toString(),
+                                                                  q.value(2).toString(),q.value(3).toString());
+                entries << q.value(0).toInt();
+            }
+        }
+        if (entries.isEmpty()) {
+            QMessageBox::information(this, tr("Record Trash"), tr("No deleted records."));
+            return;
+        }
+        const auto selected = QInputDialog::getItem(this, tr("Record Trash"), tr("Restore a deleted record"),
+                                                     choices, 0, false);
+        const int index = choices.indexOf(selected);
+        if (index < 0) return;
+        if (!manager.restoreFromTrash(entries.at(index))) {
+            QMessageBox::warning(this, tr("Restore failed"), tr("The schema may have changed or the record ID is in use. No data was overwritten."));
+            return;
+        }
+        m_undoStack->clear();
+        refreshWorkspace(m_metadataEngine->getCurrentCollectionId(), false);
+    });
+    m_fileMenu->addAction(tr("Empty Record Trash…"), this, [this] {
+        if (m_safeEditModeAction->isChecked()) return;
+        auto db = DatabaseManager::getInstance().getDatabase();
+        QSqlQuery q(db);
+        if (!q.exec("SELECT COUNT(*) FROM rowseed_trash") || !q.next() || !q.value(0).toInt()) {
+            QMessageBox::information(this,tr("Record Trash"),tr("No deleted records."));
+            return;
+        }
+        const int count = q.value(0).toInt();
+        q.finish();
+        if (QMessageBox::question(this,tr("Empty Record Trash"),
+                tr("Remove %1 deleted records from Trash? A recovery point will be kept. Attachments stay in place.").arg(count),
+                QMessageBox::Yes | QMessageBox::Cancel,QMessageBox::Cancel) != QMessageBox::Yes) return;
+        const auto failure = BackupManager::recoveryPoint("before-empty-trash");
+        if (!failure.isEmpty() || !q.exec("DELETE FROM rowseed_trash")) {
+            QMessageBox::warning(this,tr("Record Trash"),failure.isEmpty() ? tr("Cannot empty Trash.") : failure);
+            return;
+        }
+        m_undoStack->clear();
+    });
+    m_fileMenu->addAction(tr("Check Workspace Health…"), this, [this] {
+        QMessageBox::information(this, tr("Workspace Health"), BackupManager::healthReport());
+    });
+    m_fileMenu->addAction(tr("Show Recovery Points"), this, [] {
+        const auto root = QFileInfo(DatabaseManager::getInstance().getDatabasePath()).dir();
+        if (root.mkpath("backups"))
+            QDesktopServices::openUrl(QUrl::fromLocalFile(root.filePath("backups")));
+    });
     m_fileMenu->addSeparator();
     m_fileMenu->addAction(m_printAction);
     m_fileMenu->addSeparator();
@@ -1989,6 +2278,8 @@ void MainWindow::createMenu()
     m_editMenu = menuBar()->addMenu(tr("&Edit"));
     m_editMenu->addAction(m_undoAction);
     m_editMenu->addAction(m_redoAction);
+    m_editMenu->addAction(tr("Paste as New Records…"), this, [this] { pasteRows(false); });
+    m_editMenu->addAction(tr("Fill Selected Records from Clipboard…"), this, [this] { pasteRows(true); });
     m_editMenu->addSeparator();
     auto *references = m_editMenu->addAction(tr("Copy Record References"));
     references->setObjectName("copyRecordReferences");
@@ -2032,6 +2323,7 @@ void MainWindow::createMenu()
     m_editMenu->addAction(m_formIconAction);
 
     m_viewMenu = menuBar()->addMenu(tr("&View"));
+    m_viewMenu->addAction(m_inspector->toggleViewAction());
     m_viewMenu->addAction(findChild<QAction *>("exploreWorkspace"));
     m_viewMenu->addAction(m_fullscreenAction);
     m_viewMenu->addAction(m_toggleDockAction);
@@ -2092,6 +2384,28 @@ void MainWindow::createStatusBar()
 {
     m_statusBar = statusBar();
     m_statusBar->showMessage(tr(" Ready "));
+    m_backupStatus = new QLabel(this);
+    m_statusBar->addPermanentWidget(m_backupStatus);
+    const auto path = DatabaseManager::getInstance().getDatabasePath();
+    const auto key = "last-" + QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(),
+        QCryptographicHash::Sha256).toHex().left(16));
+    auto showDate = [this,key] {
+        const auto last = m_settingsManager->restoreProperty(key,"backup").toDateTime();
+        m_backupStatus->setText(last.isValid() ? tr("Last automatic backup · %1").arg(
+            QLocale().toString(last,QLocale::ShortFormat)) : tr("No automatic backup recorded"));
+    };
+    showDate();
+    connect(&m_snapshot,&QFutureWatcher<QString>::finished,this,[this,key,showDate] {
+        const auto error = m_snapshot.result();
+        if (!error.isEmpty()) {
+            m_backupStatus->setText(tr("Backup failed"));
+            m_backupStatus->setToolTip(error);
+            return;
+        }
+        m_backupStatus->setToolTip({});
+        m_settingsManager->saveProperty(key,"backup",QDateTime::currentDateTime());
+        showDate();
+    });
 }
 
 void MainWindow::createComponents()
@@ -2477,6 +2791,7 @@ void MainWindow::init()
 
 void MainWindow::attachModelToViews(const int collectionId)
 {
+    m_linkSchema = -1;
     refreshSavedViews();
     const bool library = collectionId && !CollectionPreferences::load(collectionId, "library", "fields").isEmpty();
     m_addFilesAction->setVisible(library);
@@ -2527,6 +2842,10 @@ void MainWindow::attachModelToViews(const int collectionId)
     QItemSelectionModel *oldRec = m_recordListView->selectionModel();
     m_recordListView->setSelectionModel(m_formView->selectionModel());
     delete oldRec;
+    connect(m_tableView->selectionModel(), &QItemSelectionModel::currentChanged,
+            this, &MainWindow::refreshInspector);
+    connect(m_currentModel, &QAbstractItemModel::dataChanged, this, &MainWindow::refreshInspector);
+    refreshInspector();
 
     connect(m_currentModel, &QAbstractItemModel::dataChanged, this, &MainWindow::refreshSummaryBar);
     // rowsInserted is also emitted when paging through existing SQL results.
@@ -2549,6 +2868,7 @@ void MainWindow::detachModelFromViews()
     setFocus();
 
     //content data views
+    static_cast<QTextBrowser *>(m_inspector->widget())->clear();
     m_formView->setModel(nullptr);
     m_recordListView->setModel(nullptr);
     m_tableView->setModel(nullptr);

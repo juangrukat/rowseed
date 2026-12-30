@@ -154,7 +154,8 @@ QString FileManager::imageFilter()
     return tr("Images (%1)").arg(patterns.join(' '));
 }
 
-QString FileManager::importLibraryFiles(int collection, const QStringList &paths, QList<int> *recordIds)
+QString FileManager::importLibraryFiles(int collection, const QStringList &paths, QList<int> *recordIds,
+                                       const std::function<bool(const QStringList &, const QStringList &)> &copyBatch)
 {
     if (paths.isEmpty())
         return tr("Choose at least one local file.");
@@ -180,12 +181,11 @@ QString FileManager::importLibraryFiles(int collection, const QStringList &paths
     const auto table = db.driver()->escapeIdentifier(m_metadataEngine->getTableName(collection), QSqlDriver::TableName);
     QStringList copies;
     QList<int> added;
-    if (!db.transaction())
-        return tr("Could not start the import.");
+    bool started = false;
     auto fail = [&](QString reason) {
-        db.rollback();
+        if (started) db.rollback();
         for (const auto &path : copies) {
-            if (!QFile::remove(path))
+            if (QFile::exists(path) && !QFile::remove(path))
                 reason += tr("\nCould not remove the temporary copy at %1").arg(path);
         }
         return reason;
@@ -196,9 +196,23 @@ QString FileManager::importLibraryFiles(int collection, const QStringList &paths
         if (!source.suffix().isEmpty())
             hash += "." + source.suffix();
         const auto dest = m_fileDirPath + hash;
-        if (!source.isFile() || !QFile::copy(source.absoluteFilePath(), dest))
-            return fail(tr("Could not copy %1. No records were imported.").arg(path));
+        if (!source.isFile() || QFileInfo::exists(dest))
+            return fail(tr("Could not import %1. No records were imported.").arg(path));
         copies.append(dest);
+    }
+    if (copyBatch) {
+        if (!copyBatch(paths,copies)) return fail(tr("Import cancelled or copy failed. No records were imported."));
+    } else {
+        for (int i = 0; i < paths.size(); ++i)
+            if (!QFile::copy(paths.at(i),copies.at(i)))
+                return fail(tr("Could not copy %1. No records were imported.").arg(paths.at(i)));
+    }
+    if (!db.transaction()) return fail(tr("Could not start the import."));
+    started = true;
+    for (int i = 0; i < paths.size(); ++i) {
+        const QFileInfo source(paths.at(i));
+        const auto dest = copies.at(i);
+        const auto hash = QFileInfo(dest).fileName();
         QSqlQuery q(db);
         q.prepare("INSERT INTO files (name,hash_name,date_added,original_dir_path) VALUES (?,?,?,?)");
         q.addBindValue(source.fileName());
@@ -291,7 +305,7 @@ QStringList FileManager::orphanDatabaseFileList()
     }
 
     //get all file ids that are actively used in records
-    QStringList filesInRecords;
+    QSet<QString> filesInRecords;
     QStringList collectionIds = m_metadataEngine->getAllCollections();
 
     foreach(QString idString, collectionIds) {
@@ -306,12 +320,12 @@ QStringList FileManager::orphanDatabaseFileList()
                 QString sql(QString("SELECT \"%1\" FROM \"%2\"")
                             .arg(QString::number(i))
                             .arg(m_metadataEngine->getTableName(collectionId)));
-                query.exec(sql);
+                if (!query.exec(sql)) return {};
 
                 while(query.next()) {
                     QString s = query.value(0).toString();
                     if ((!s.isEmpty()) && (s != "0"))
-                        filesInRecords.append(s);
+                        filesInRecords.insert(s);
                 }
             }
                 break;
@@ -322,12 +336,12 @@ QStringList FileManager::orphanDatabaseFileList()
                 QString sql(QString("SELECT \"%1\" FROM \"%2\"")
                             .arg(QString::number(i))
                             .arg(m_metadataEngine->getTableName(collectionId)));
-                query.exec(sql);
+                if (!query.exec(sql)) return {};
 
                 while(query.next()) {
                     QStringList ids = query.value(0).toString().split(",", Qt::SkipEmptyParts);
                     foreach (QString xs, ids) {
-                        filesInRecords.append(xs);
+                        filesInRecords.insert(xs);
                     }
                 }
             }

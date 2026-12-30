@@ -123,8 +123,14 @@ QWidget* TableViewDelegate::createEditor(QWidget *parent, const QStyleOptionView
     case MetadataEngine::TextType:
     case MetadataEngine::URLTextType:
     case MetadataEngine::EmailTextType:
-        e = new QLineEdit(parent);
+    {
+        const MetadataPropertiesParser props(m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty,column));
+        if (props.getValue("lookup") == "1" || props.getValue("rollup") == "1") return nullptr;
+        auto *edit = new QLineEdit(parent);
+        if (props.getValue("secret") == "1") edit->setEchoMode(QLineEdit::Password);
+        e = edit;
         break;
+    }
     case MetadataEngine::NumericType:
     {
         QLineEdit *lineEdit;

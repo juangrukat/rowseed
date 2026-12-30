@@ -101,9 +101,43 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
     m_settingsManager = new SettingsManager;
 
     //setup widgets
-    m_autoBackupCheckBox = new QCheckBox(tr("Auto-backup database on quit (keep last 5 in backups/)"), ui->groupBox_5);
-    if (auto *grid = qobject_cast<QGridLayout *>(ui->groupBox_5->layout()))
+    m_autoBackupCheckBox = new QCheckBox(tr("Back up every 24 hours while open and on quit"), ui->groupBox_5);
+    if (auto *grid = qobject_cast<QGridLayout *>(ui->groupBox_5->layout())) {
         grid->addWidget(m_autoBackupCheckBox, 2, 0, 1, 4);
+        auto *keep = new QSpinBox(this);
+        keep->setRange(1,365);
+        const int n = m_settingsManager->restoreProperty("retention","backup").toInt();
+        keep->setValue(n > 0 ? n : 5);
+        keep->setPrefix(tr("Keep "));
+        keep->setSuffix(tr(" snapshots"));
+        connect(keep,QOverload<int>::of(&QSpinBox::valueChanged),this,[this](int value) {
+            m_settingsManager->saveProperty("retention","backup",value);
+        });
+        auto *choose = new QPushButton(tr("Backup folder…"),this);
+        auto *reset = new QPushButton(tr("Use local backups"),this);
+        auto *path = new QLabel(this);
+        path->setWordWrap(true);
+        path->setTextFormat(Qt::PlainText);
+        auto update = [this,path] {
+            const auto location = m_settingsManager->restoreProperty("destination","backup").toString();
+            path->setText(location.isEmpty() ? tr("Local backups share the workspace drive. Choose another drive for disk failure protection.") : location);
+        };
+        update();
+        connect(choose,&QPushButton::clicked,this,[this,update] {
+            const auto dir = QFileDialog::getExistingDirectory(this,tr("Choose backup folder"));
+            if (dir.isEmpty()) return;
+            m_settingsManager->saveProperty("destination","backup",dir);
+            update();
+        });
+        connect(reset,&QPushButton::clicked,this,[this,update] {
+            m_settingsManager->saveProperty("destination","backup",QString());
+            update();
+        });
+        grid->addWidget(keep,3,0);
+        grid->addWidget(choose,3,1);
+        grid->addWidget(reset,3,2,1,2);
+        grid->addWidget(path,4,0,1,4);
+    }
     initSettings();
 
     //load settings

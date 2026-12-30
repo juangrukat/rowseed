@@ -118,17 +118,21 @@ void ImageTypeEditor::browseButtonClicked()
         //if user dragged the image from and to the image label (same image)
         if (file.contains(hashName)) return;
 
-        fm.startRemoveFile(hashName);
+
     }
 
     //add file
+    m_lastFileHashResult.clear();
     fm.startAddFile(file);
 
     //wait until file has been copied
     pd.exec();
 
     //set data
-    m_currentFileId = meta->getContentFileId(m_lastFileHashResult);
+    if (m_lastFileHashResult.isEmpty()) return;
+    const int added = meta->getContentFileId(m_lastFileHashResult);
+    if (added <= 0) return;
+    m_currentFileId = added;
     m_browseButton->setIcon(QPixmap(fm.getFilesDirectory() + m_lastFileHashResult));
 
     //close editor

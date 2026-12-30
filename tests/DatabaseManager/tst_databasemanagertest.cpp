@@ -1,3 +1,4 @@
+#include <QCryptographicHash>
 #include <QtCore/QString>
 #include <QtTest/QtTest>
 #include <QtSql/QSqlDatabase>
@@ -8,6 +9,7 @@
 #include <QScopedPointer>
 
 #include "../../components/backupmanager.h"
+#include "../../components/organizer.h"
 #include "../../components/filemanager.h"
 #include "../../components/collectionpreferences.h"
 #include "../../components/workspaceapi.h"
@@ -35,6 +37,10 @@ private Q_SLOTS:
     void testRecordReferences();
     void testAgentSchemaViews();
     void testLegacyWorkspaceBackupRoundTrip();
+    void testMaskedFields();
+    void testIndexedSearch();
+    void testTrash();
+    void testLibraryScale();
 
 private:
     TestWorkspace m_workspace;
@@ -391,6 +397,173 @@ void DatabaseManagerTest::testBatchAutomation()
     QVERIFY(call("describe_collection",{{"collection_id",id}}).contains("error"));
 }
 
+void DatabaseManagerTest::testLibraryScale()
+{
+    if (!qEnvironmentVariableIsSet("ROWSEED_BENCHMARK")) return;
+    auto &meta = MetadataEngine::getInstance();
+    auto db = DatabaseManager::getInstance().getDatabase();
+    QSqlQuery q(db);
+    const QDir files(FileManager().getFilesDirectory());
+    const int start = 1000000;
+    QString lastTable;
+    for (int c = 0; c < 50; ++c) {
+        const int cid = meta.createCollection("Library " + QString::number(c), {
+            {"Title",MetadataEngine::TextType,{},{},{},{}},
+            {"Attachments",MetadataEngine::FilesType,{},{},{},{}}
+        });
+        QVERIFY(cid > 0);
+        lastTable = meta.getTableName(cid);
+        const int base = start + c*200;
+        QVERIFY(db.transaction());
+        for (int i = 1; i <= 200; ++i) {
+            const QString name = QString("proof-%1.txt").arg(base+i);
+            QFile file(files.filePath(name));
+            QVERIFY(file.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+            QVERIFY(file.write(name.toUtf8()) > 0);
+            q.prepare("INSERT INTO files(_id,name,hash_name) VALUES(?,?,?)");
+            q.addBindValue(base+i);
+            q.addBindValue(name);
+            q.addBindValue(name);
+            QVERIFY(q.exec());
+        }
+        QVERIFY(q.exec(QString("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<2000) "
+                               "INSERT INTO %1 (\"1\",\"2\") SELECT 'Item ' || i,CASE WHEN i<=200 THEN (%2+i) || ',' END FROM seq")
+                       .arg(meta.getTableName(cid)).arg(base)));
+        QVERIFY(db.commit());
+    }
+    QElapsedTimer timer;
+    timer.start();
+    QString error;
+    auto rows = Organizer::read(error);
+    QVERIFY2(error.isEmpty(),qPrintable(error));
+    const auto load = timer.restart();
+    QCOMPARE(Organizer::matching(rows,"proof-").size(),10000);
+    const auto first = timer.restart();
+    QTRY_VERIFY_WITH_TIMEOUT(Organizer::searchIndexReady(),15000);
+    const auto build = timer.restart();
+    QList<qint64> indexed, linear;
+    for (int n = 0; n < 30; ++n) {
+        QString term = QString("proof-%1.txt").arg(start+1+n*311);
+        timer.restart();
+        const auto hits = Organizer::matching(Organizer::read(error),term);
+        indexed << timer.nsecsElapsed()/1000;
+        QCOMPARE(hits.size(),1);
+        timer.restart();
+        QList<int> expected;
+        for (int i = 0; i < rows.size(); ++i)
+            if (rows.at(i).search.contains(term,Qt::CaseInsensitive)) expected << i;
+        linear << timer.nsecsElapsed()/1000;
+        QCOMPARE(hits,expected);
+    }
+    std::sort(indexed.begin(),indexed.end());
+    std::sort(linear.begin(),linear.end());
+    qInfo() << "50 collections, 100k records, 10k files: load ms" << load << "first query ms" << first << "index ms" << build
+            << "p95 linear us" << linear.at(28) << "p95 indexed us" << indexed.at(28);
+    QVERIFY(q.exec("UPDATE " + lastTable + " SET \"1\"='New 🌱𠀀 München Straße' WHERE _id=1"));
+    timer.restart();
+    rows = Organizer::read(error);
+    QVERIFY(Organizer::searchIndexReady());
+    QCOMPARE(Organizer::matching(rows,"New 🌱𠀀 München Straße").size(),1);
+    qInfo() << "edit refresh ms" << timer.elapsed();
+    QVERIFY(q.exec("INSERT INTO " + lastTable + " (\"1\") VALUES('fresh insert')"));
+    QCOMPARE(Organizer::matching(Organizer::read(error),"fresh insert").size(),1);
+    QVERIFY(Organizer::searchIndexReady());
+    QVERIFY(q.exec("DELETE FROM " + lastTable + " WHERE \"1\"='fresh insert'"));
+    QVERIFY(Organizer::matching(Organizer::read(error),"fresh insert").isEmpty());
+    QVERIFY(Organizer::searchIndexReady());
+    QCOMPARE(Organizer::matching(Organizer::read(error),"proof-").size(),10000);
+}
+
+void DatabaseManagerTest::testTrash()
+{
+    auto &manager = DatabaseManager::getInstance();
+    const auto table = MetadataEngine::getInstance().getTableName(1);
+    QSqlQuery q(manager.getDatabase());
+    QVERIFY(q.exec("INSERT INTO alarms(collection_id,field_id,record_id,date) VALUES(1,1,1,'2031-01-01')"));
+    QVERIFY(manager.moveToTrash(1,1));
+    QVERIFY(q.exec("SELECT COUNT(*) FROM alarms WHERE collection_id=1 AND record_id=1"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(),0);
+    QVERIFY(q.exec("SELECT max(id) FROM rowseed_trash"));
+    QVERIFY(q.next());
+    const int entry = q.value(0).toInt();
+    q.finish();
+    QVERIFY(q.exec("INSERT INTO " + table + " (_id) VALUES(1)"));
+    QVERIFY(!manager.restoreFromTrash(entry));
+    QVERIFY(q.exec("DELETE FROM " + table + " WHERE _id=1"));
+    QVERIFY(manager.restoreFromTrash(entry));
+    QVERIFY(!manager.restoreFromTrash(entry));
+    QVERIFY(q.exec("SELECT date FROM alarms WHERE collection_id=1 AND record_id=1 AND field_id=1"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toString(),QString("2031-01-01"));
+    QVERIFY(q.exec("SELECT * FROM " + table + " WHERE _id=1"));
+    QVERIFY(q.next());
+    QVERIFY(!q.value(1).toString().isEmpty());
+}
+
+void DatabaseManagerTest::testIndexedSearch()
+{
+    const int count = qEnvironmentVariableIsSet("ROWSEED_BENCHMARK") ? 100000 : 2500;
+    auto &meta = MetadataEngine::getInstance();
+    const QString table = meta.getTableName(1);
+    auto db = DatabaseManager::getInstance().getDatabase();
+    QSqlQuery q(db);
+    QVERIFY(q.exec(QString("WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<%1) "
+                           "INSERT INTO %2 (\"1\") SELECT 'Sample 東京 ' || i FROM seq").arg(count).arg(table)));
+    QString error;
+    QElapsedTimer timer;
+    timer.start();
+    const auto rows = Organizer::read(error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    const auto load = timer.restart();
+    QCOMPARE(Organizer::matching(rows, "sample 東京 ").size(), count);
+    if (qEnvironmentVariableIsSet("ROWSEED_BENCHMARK"))
+        QTRY_VERIFY_WITH_TIMEOUT(Organizer::searchIndexReady(),15000);
+    const auto build = timer.restart();
+    QList<qint64> times;
+    for (int i = 0; i < 30; ++i) {
+        timer.restart();
+        QCOMPARE(Organizer::matching(Organizer::read(error), "東京 " + QString::number(count-i)).size(), 1);
+        times.append(timer.nsecsElapsed()/1000);
+    }
+    std::sort(times.begin(), times.end());
+    qInfo() << count << "records, load ms" << load << "index and first query ms" << build
+            << "warm p95 us" << times.at(28);
+    QCOMPARE(Organizer::matching(rows, "東京").size(), count);
+    QVERIFY(q.exec("UPDATE " + table + " SET \"1\"='Sample 東京 123🌱𠀀StraßeBerlin' WHERE \"1\"='Sample 東京 1'"));
+    const auto changed = Organizer::read(error);
+    for (const QString query : {"123🌱𠀀StraßeBerlin","東京 123🌱𠀀STRAßEBERLIN","StraSSeBerlin","𠀀Str"}) {
+        QList<int> expected;
+        for (int i = 0; i < changed.size(); ++i)
+            if (changed.at(i).search.contains(query,Qt::CaseInsensitive)) expected << i;
+        QCOMPARE(Organizer::matching(changed,query),expected);
+    }
+    QCOMPARE(Organizer::matching(changed,"123🌱𠀀StraßeBerlin").size(),1);
+    QVERIFY(q.exec(QString("DELETE FROM %1 WHERE \"1\" LIKE 'Sample 東京 %'").arg(table)));
+    QVERIFY(Organizer::matching(Organizer::read(error), "Sample 東京 ").isEmpty());
+}
+
+void DatabaseManagerTest::testMaskedFields()
+{
+    const auto call = [](QString method, QJsonObject args) {
+        return WorkspaceApi::execute({{"version",1},{"method",method},{"params",args}}).body;
+    };
+    const auto spec = call("create_collection", {{"name","Private tokens"},{"fields", QJsonArray{
+        QJsonObject{{"name","Token"},{"type","secret"}}}}}).value("result").toObject();
+    QVERIFY(!spec.isEmpty());
+    const int id = spec.value("id").toInt();
+    const auto key = QString::number(spec.value("fields").toArray().first().toObject().value("id").toInt());
+    const auto inserted = call("insert_record", {{"collection_id", id},{"values", QJsonObject{{key,"hidden-value"}}}});
+    QVERIFY(inserted.contains("result"));
+    QVERIFY(!QJsonDocument(inserted).toJson().contains("hidden-value"));
+    const auto listed = call("list_records", {{"collection_id",id}});
+    QVERIFY(!QJsonDocument(listed).toJson().contains("hidden-value"));
+    QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(q.exec("SELECT token FROM v_private_tokens"));
+    QVERIFY(q.next());
+    QVERIFY(q.isNull(0));
+}
+
 void DatabaseManagerTest::testLegacyWorkspaceBackupRoundTrip()
 {
     auto &metadata = MetadataEngine::getInstance();
@@ -447,6 +620,123 @@ void DatabaseManagerTest::testLegacyWorkspaceBackupRoundTrip()
     QVERIFY2(errors.isEmpty(), errors.isEmpty() ? "" : qPrintable(errors.first().at(0).toString()));
     QCOMPARE(exported.count(), 1);
 
+    // Build a pre-checksum SYMP archive independently of the new exporter.
+    const auto legacyPath = fixture.filePath("old.syb");
+    QFile old(legacyPath);
+    QVERIFY(old.open(QIODevice::WriteOnly));
+    QDataStream stream(&old);
+    stream << quint32(0x53594D50) << qint32(4) << qint64(0);
+    const auto snapshot = fixture.filePath("old.db");
+    QSqlQuery snap(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(snap.prepare("VACUUM INTO ?"));
+    snap.addBindValue(snapshot);
+    QVERIFY(snap.exec());
+    QString offsets;
+    auto append = [&](QString source, QString name) {
+        QFile file(source);
+        if (!file.open(QIODevice::ReadOnly)) return false;
+        offsets += QString::number(old.pos()) + ":" + name + ";";
+        return old.write(file.readAll()) == file.size();
+    };
+    QVERIFY(append(snapshot, "database"));
+    for (const auto &stored : metadata.getAllContentFiles().values())
+        QVERIFY(append(files.getFilesDirectory() + stored, stored));
+    const auto offset = old.pos();
+    stream << offsets;
+    QVERIFY(old.seek(8));
+    stream << offset;
+    old.close();
+    backup.startImport(legacyPath);
+    QTRY_VERIFY(!restored.isEmpty() || !errors.isEmpty());
+    QCOMPARE(restored.size(), 1);
+    restored.clear();
+
+    // A cancelled export must preserve an existing destination.
+    const QString previous = fixture.filePath("cancelled.syb");
+    QFile prior(previous);
+    QVERIFY(prior.open(QIODevice::WriteOnly));
+    QCOMPARE(prior.write("previous"), 8);
+    prior.close();
+    const auto live = DatabaseManager::getInstance().getDatabasePath();
+    const auto dir = files.getFilesDirectory();
+    auto *worker = QThread::create([&] {
+        BackupTask task(dir,live);
+        task.configureTask(previous);
+        QObject::connect(&task,&BackupTask::progressSignal,&task,[] {
+            QThread::currentThread()->requestInterruption();
+        });
+        task.startBackupTask();
+    });
+    worker->start();
+    QVERIFY(worker->wait(10000));
+    delete worker;
+    QVERIFY(prior.open(QIODevice::ReadOnly));
+    QCOMPARE(prior.readAll(),QByteArray("previous"));
+
+    BackupTask automatic(files.getFilesDirectory(), DatabaseManager::getInstance().getDatabasePath());
+    QString failure;
+    const auto local = fixture.filePath("local.syb");
+    const auto retentionDir = fixture.filePath("rotate");
+    QSqlQuery catalog(DatabaseManager::getInstance().getDatabase());
+    const auto recovery = QDir(retentionDir).filePath("before-fill.syb");
+    const auto objectFor = [&](const QByteArray &bytes) {
+        return QDir(retentionDir).filePath("objects/" + QString::fromLatin1(
+            QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex()));
+    };
+    const QByteArray keep(16*1024*1024,'k'), expire("expired only");
+    const auto retainedObject = objectFor(keep);
+    const auto expiredObject = objectFor(expire);
+    for (const auto &name : {QString("keep.test"),QString("expire.test")}) {
+        QFile media(dir+name);
+        QVERIFY(media.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        const auto bytes = name.startsWith("keep") ? keep : expire;
+        QCOMPARE(media.write(bytes),bytes.size());
+        media.close();
+        catalog.prepare("INSERT INTO files(name,hash_name) VALUES(?,?)");
+        catalog.addBindValue(name);
+        catalog.addBindValue(name);
+        QVERIFY(catalog.exec());
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QVERIFY(BackupManager::automaticSnapshot(live,retentionDir,1).isEmpty());
+        qInfo() << "16 MiB snapshot" << name << elapsed.elapsed() << "ms";
+        if (name.startsWith("keep")) QVERIFY(automatic.saveAutomatic(recovery,failure));
+    }
+    QVERIFY(QFile::exists(expiredObject));
+    QVERIFY(catalog.exec("DELETE FROM files WHERE hash_name IN ('keep.test','expire.test')"));
+    QVERIFY(QFile::remove(dir+"keep.test"));
+    QVERIFY(QFile::remove(dir+"expire.test"));
+    QTest::qWait(10);
+    QVERIFY(BackupManager::automaticSnapshot(live,retentionDir,1).isEmpty());
+    QCOMPARE(QDir(retentionDir).entryList({"*.syb"},QDir::Files).size(),2);
+    QVERIFY(QFile::exists(retainedObject));
+    QVERIFY(!QFile::exists(expiredObject));
+    QVERIFY(BackupManager::verifySnapshots(retentionDir).isEmpty());
+    backup.startImport(recovery);
+    QTRY_VERIFY(!restored.isEmpty() || !errors.isEmpty());
+    QCOMPARE(restored.size(),1);
+    QFile recovered(QDir(restored.takeFirst().first().toString()).filePath("files/keep.test"));
+    QVERIFY(recovered.open(QIODevice::ReadOnly));
+    QCOMPARE(recovered.readAll(),keep);
+    QFile altered(retainedObject);
+    QVERIFY(altered.open(QIODevice::ReadWrite));
+    QCOMPARE(altered.write("x"),1);
+    altered.close();
+    QVERIFY(!BackupManager::verifySnapshots(retentionDir).isEmpty());
+    QVERIFY2(automatic.saveAutomatic(local, failure), qPrintable(failure));
+    const QDir objects(fixture.filePath("objects"));
+    const auto contents = objects.entryList(QDir::Files);
+    QVERIFY(!contents.isEmpty());
+    QVERIFY(automatic.saveAutomatic(fixture.filePath("second.syb"), failure));
+    QCOMPARE(objects.entryList(QDir::Files), contents);
+    backup.startImport(local);
+    QTRY_VERIFY(!restored.isEmpty() || !errors.isEmpty());
+    QCOMPARE(restored.size(), 1);
+    restored.clear();
+    QVERIFY(QFile::remove(objects.filePath(contents.first())));
+    backup.startImport(local);
+    QTRY_COMPARE(errors.size(), 1);
+    errors.clear();
     QVERIFY(QFile::remove(files.getFilesDirectory() + storedAttachment));
     {
         QSqlQuery query(DatabaseManager::getInstance().getDatabase());
@@ -454,19 +744,50 @@ void DatabaseManagerTest::testLegacyWorkspaceBackupRoundTrip()
                            .arg(collectionTable)));
     }
 
+    QFile archived(backupPath);
+    QVERIFY(archived.open(QIODevice::ReadOnly));
+    QByteArray damaged = archived.readAll();
+    damaged[damaged.size()-1] = char(damaged.at(damaged.size()-1) ^ 1);
+    QFile corrupt(fixture.filePath("corrupt.syb"));
+    QVERIFY(corrupt.open(QIODevice::WriteOnly));
+    QCOMPARE(corrupt.write(damaged),damaged.size());
+    corrupt.close();
+    backup.startImport(corrupt.fileName());
+    QTRY_COMPARE(errors.size(),1);
+    errors.clear();
+    damaged.chop(1);
+    QFile truncated(fixture.filePath("truncated.syb"));
+    QVERIFY(truncated.open(QIODevice::WriteOnly));
+    QCOMPARE(truncated.write(damaged), damaged.size());
+    truncated.close();
+    backup.startImport(truncated.fileName());
+    QTRY_COMPARE(errors.size(), 1);
+    errors.clear();
+    QVERIFY(restored.isEmpty());
     backup.startImport(backupPath);
     QTRY_VERIFY(!restored.isEmpty() || !errors.isEmpty());
     QVERIFY2(errors.isEmpty(), errors.isEmpty() ? "" : qPrintable(errors.first().at(0).toString()));
     QCOMPARE(restored.count(), 1);
+    QSqlQuery original(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(original.exec(QString("SELECT \"1\" FROM %1 WHERE _id=1").arg(collectionTable)));
+    QVERIFY(original.next());
+    QCOMPARE(original.value(0).toString(), QString("Changed after backup"));
+    const QDir copy(restored.first().first().toString());
+    QSqlDatabase restoredDb = QSqlDatabase::addDatabase("QSQLITE", "restored");
+    restoredDb.setDatabaseName(copy.filePath("data.db"));
+    QVERIFY(restoredDb.open());
     QCOMPARE(CollectionPreferences::load(1, "search", "Edited records"), savedSearch);
     QCOMPARE(CollectionPreferences::load(1, "reports", "Inventory"), report);
     QCOMPARE(CollectionPreferences::load(1, "form", "icon"), savedSearch.value("icon").toObject());
 
-    auto database = DatabaseManager::getInstance().getDatabase();
+    auto database = restoredDb;
     QSqlQuery query(database);
     QVERIFY(query.exec("PRAGMA integrity_check"));
     QVERIFY(query.next());
     QCOMPARE(query.value(0).toString(), QString("ok"));
+    QVERIFY(query.exec(QString("SELECT value FROM %1_metadata WHERE key='rowseed:search:Edited records'").arg(collectionTable)));
+    QVERIFY(query.next());
+    QCOMPARE(QJsonDocument::fromJson(query.value(0).toByteArray()).object(), savedSearch);
     QVERIFY(query.exec(QString("SELECT \"1\", \"6\", \"%1\" FROM %2 WHERE _id = 1")
                        .arg(attachmentField).arg(collectionTable)));
     QVERIFY(query.next());
@@ -482,10 +803,11 @@ void DatabaseManagerTest::testLegacyWorkspaceBackupRoundTrip()
     QCOMPARE(width, 2);
     QCOMPARE(height, 1);
 
-    QVERIFY(!QImage(files.getFilesDirectory() + imageName).isNull());
-    QFile restoredAttachment(files.getFilesDirectory() + storedAttachment);
+    QVERIFY(!QImage(copy.filePath("files/" + imageName)).isNull());
+    QFile restoredAttachment(copy.filePath("files/" + storedAttachment));
     QVERIFY(restoredAttachment.open(QIODevice::ReadOnly));
     QCOMPARE(restoredAttachment.readAll(), attachmentContents);
+    QVERIFY(QFile::copy(restoredAttachment.fileName(),files.getFilesDirectory()+storedAttachment));
 
     QVERIFY(query.exec("SELECT sqlite_version()"));
     QVERIFY(query.next());

@@ -1,4 +1,5 @@
 #include "workspaceapi.h"
+#include "backupmanager.h"
 #include "recordreferences.h"
 #include <QRegularExpression>
 #include "collectiontemplates.h"
@@ -97,6 +98,8 @@ struct Collection {
     QString table;
     QString metadata;
     QMap<int, int> columns;
+    QSet<int> masked;
+    bool hasRelations = false;
 };
 
 Collection readCollection(const QSqlDatabase &db, int id)
@@ -121,6 +124,14 @@ Collection readCollection(const QSqlDatabase &db, int id)
         const int column = key.mid(3, key.size() - 8).toInt();
         if (column > 0)
             collection.columns.insert(query.value(0).toInt(), column);
+    }
+    if (!query.exec(QString("SELECT key,value FROM %1 WHERE key GLOB 'col[0-9]*_display'").arg(collection.metadata)))
+        return {};
+    while (query.next()) {
+        const MetadataPropertiesParser props(query.value(1).toString());
+        collection.hasRelations |= props.getValue("lookup") == "1" || props.getValue("rollup") == "1";
+        if (props.getValue("secret") == "1")
+            collection.masked.insert(query.value(0).toString().section('_', 0, 0).mid(3).toInt());
     }
     return collection;
 }
@@ -176,7 +187,7 @@ QJsonObject describe(const Collection &collection)
             {"required", MetadataPropertiesParser(edit).getValue("noEmpty") == "1"}
         };
         MetadataPropertiesParser rules(edit);
-        if (!rules.getValue("defaultValue").isEmpty())
+        if (!collection.masked.contains(column) && !rules.getValue("defaultValue").isEmpty())
             field.insert("default", rules.getValue("defaultValue"));
         if (rules.getValue("autoInc") == "1")
             field.insert("auto_increment", true);
@@ -414,7 +425,7 @@ QString readField(const QJsonObject &field, MetadataEngine::FieldDefinition &res
     if (type == "link") {
         const auto linked = readCollection(DatabaseManager::getInstance().getDatabase(), field.value("link_collection_id").toInt());
         const int displayCol = field.value("link_display_column").toInt(1);
-        if (!linked.id || !linked.columns.values().contains(displayCol))
+        if (!linked.id || linked.masked.contains(displayCol) || !linked.columns.values().contains(displayCol))
             return "A link needs an existing collection and display column.";
         display = QString("link:1;linkCollection:%1;linkDisplayCol:%2;").arg(linked.id).arg(displayCol);
     }
@@ -544,6 +555,8 @@ Reply renameCollection(const QSqlDatabase &db, const Collection &collection, con
 
 Reply deleteCollection(const Collection &collection)
 {
+    const auto failure = BackupManager::recoveryPoint("before-api-collection-delete");
+    if (!failure.isEmpty()) return error("storage_error",failure);
     auto db = DatabaseManager::getInstance().getDatabase();
     Transaction transaction(db);
     QSqlQuery query(db);
@@ -704,13 +717,21 @@ Reply changeForm(QSqlDatabase db, const Collection &collection, const QJsonObjec
     return result(describe(collection).value("form").toObject(), collection.id);
 }
 
-QJsonObject readRecord(const Collection &collection, const QSqlQuery &row)
+QJsonObject readRecord(const Collection &collection, const QSqlQuery &row, bool live = false)
 {
     QJsonObject values;
     for (auto it = collection.columns.cbegin(); it != collection.columns.cend(); ++it)
         values.insert(QString::number(it.key()), row.isNull(it.value()) ? QJsonValue(QJsonValue::Null)
                                                                          : QJsonValue::fromVariant(row.value(it.value())));
-    return {{"id", row.value(0).toInt()}, {"values", values}, {"revision", revision(values)}};
+    const auto token = revision(values);
+    if (live && collection.hasRelations) {
+        const auto derived = WorkspaceApi::derivedValues(collection.id,row.value(0).toInt());
+        for (auto it = derived.cbegin(); it != derived.cend(); ++it)
+            values.insert(QString::number(collection.columns.key(it.key())),QJsonValue::fromVariant(it.value()));
+    }
+    for (int col : collection.masked)
+        values.insert(QString::number(collection.columns.key(col)), QJsonValue::Null);
+    return {{"id", row.value(0).toInt()}, {"values", values}, {"revision", token}};
 }
 
 Reply records(const QSqlDatabase &db, const Collection &collection, const QJsonObject &args)
@@ -718,6 +739,12 @@ Reply records(const QSqlDatabase &db, const Collection &collection, const QJsonO
     const int offset = qMax(0, args.value("offset").toInt());
     const int limit = qBound(1, args.value("limit").toInt(50), 100);
     QString where, order = "_id";
+    if (args.contains("after_id")) {
+        const int after = args.value("after_id").toInt(-1);
+        if (after < 0 || offset || args.contains("view"))
+            return error("invalid_input", "Use after_id with the default order and no offset.");
+        where = QString(" WHERE _id > %1").arg(after);
+    }
     if (args.contains("view")) {
         const auto view = CollectionPreferences::load(collection.id, "search", args.value("view").toString());
         if (!view.value("query").isString())
@@ -744,8 +771,11 @@ Reply records(const QSqlDatabase &db, const Collection &collection, const QJsonO
         return error("storage_error", "Could not read the records.");
     QJsonArray records;
     while (rows.next())
-        records.append(readRecord(collection, rows));
-    return result({{"records", records}, {"offset", offset}, {"limit", limit}});
+        records.append(readRecord(collection, rows, true));
+    QJsonObject page{{"records", records}, {"offset", offset}, {"limit", limit}};
+    if (!args.contains("view") && records.size() == limit)
+        page.insert("next_after_id", records.last().toObject().value("id"));
+    return result(page);
 }
 
 // Read schema metadata once per operation, including for a thousand-row import.
@@ -778,13 +808,13 @@ WriteFields writeFields(const Collection &collection)
     return fields;
 }
 
-bool recalculate(QSqlDatabase db, const Collection &collection, const WriteFields &fields, QSqlQuery &row)
+bool recalculate(QSqlDatabase db, const Collection &collection, const WriteFields &fields, QSqlQuery &row, QMap<int, QVariant> *preview = nullptr)
 {
     QHash<QString, QVariant> values;
     QMap<int, WriteField> lookups, rollups, calculations;
     for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
         const auto column = collection.columns.value(it.key());
-        values.insert(it->name.trimmed().toLower(), row.value(column));
+        if (!collection.masked.contains(column)) values.insert(it->name.trimmed().toLower(), row.value(column));
         MetadataPropertiesParser props(it->display);
         if (props.getValue("lookup") == "1")
             lookups.insert(column, it.value());
@@ -813,7 +843,7 @@ bool recalculate(QSqlDatabase db, const Collection &collection, const WriteField
             const int linkedRecordId = currentCols.value(linkCol).toInt();
             MetadataPropertiesParser linkProps(fields.value(linkFieldId).display);
             const auto target = readCollection(db, linkProps.getValue("linkCollection").toInt());
-            if (linkedRecordId > 0 && target.id && target.columns.values().contains(targetCol)) {
+            if (linkedRecordId > 0 && target.id && !target.masked.contains(targetCol) && target.columns.values().contains(targetCol)) {
                 QSqlQuery lq(db);
                 lq.prepare(QString("SELECT \"%1\" FROM %2 WHERE _id=?").arg(targetCol).arg(target.table));
                 lq.addBindValue(linkedRecordId);
@@ -822,6 +852,7 @@ bool recalculate(QSqlDatabase db, const Collection &collection, const WriteField
             }
         }
         assignments.append(QString("\"%1\"=?").arg(it.key()));
+        if (preview) preview->insert(it.key(), computed);
         parameters.append(computed);
         values.insert(it->name.trimmed().toLower(), computed);
     }
@@ -833,7 +864,7 @@ bool recalculate(QSqlDatabase db, const Collection &collection, const WriteField
         const int targetCol = qMax(1, props.getValue("rollupTargetCol").toInt());
         const QString op = props.getValue("rollupOp").toLower();
         QVariant computed;
-        if (target.id && target.columns.values().contains(linkCol)) {
+        if (target.id && !target.masked.contains(linkCol) && !target.masked.contains(targetCol) && target.columns.values().contains(linkCol)) {
             QSqlQuery rq(db);
             if (op == "count") {
                 rq.prepare(QString("SELECT COUNT(*) FROM %1 WHERE CAST(\"%2\" AS INTEGER)=?").arg(target.table).arg(linkCol));
@@ -873,6 +904,7 @@ bool recalculate(QSqlDatabase db, const Collection &collection, const WriteField
             }
         }
         assignments.append(QString("\"%1\"=?").arg(it.key()));
+        if (preview) preview->insert(it.key(), computed);
         parameters.append(computed);
         values.insert(it->name.trimmed().toLower(), computed);
     }
@@ -880,9 +912,11 @@ bool recalculate(QSqlDatabase db, const Collection &collection, const WriteField
     for (auto it = calculations.cbegin(); it != calculations.cend(); ++it) {
         const auto computed = FormulaEvaluator::evaluate(it->formula, values);
         assignments.append(QString("\"%1\"=?").arg(it.key()));
+        if (preview) preview->insert(it.key(), computed);
         parameters.append(computed);
         values.insert(it->name.trimmed().toLower(), computed);
     }
+    if (preview) return true;
     QSqlQuery update(db);
     update.prepare(QString("UPDATE %1 SET %2 WHERE _id=?").arg(collection.table, assignments.join(',')));
     for (const auto &parameter : parameters)
@@ -1106,8 +1140,10 @@ Reply batchRecords(QSqlDatabase db, const Collection &collection, QJsonObject ar
             const auto oldValues = previous.value("values").toObject();
             for (auto it = values.begin(); it != values.end(); ++it)
                 before.insert(it.key(), oldValues.value(it.key()));
+            auto visible = values;
+            for (int col : collection.masked) visible.remove(QString::number(collection.columns.key(col)));
             sample.append(QJsonObject{{"row", i+1}, {"action", id ? "update" : "insert"},
-                                      {"record_id", savedId}, {"before", before}, {"values", values}});
+                                      {"record_id", savedId}, {"before", before}, {"values", visible}});
         }
     }
     const auto expected = revision(QJsonArray{schema.value("target"), args, changes});
@@ -1141,15 +1177,13 @@ Reply deleteRecord(QSqlDatabase db, const Collection &collection, const QJsonObj
             return error("conflict", "The record changed or was deleted.");
         query.finish();
     }
-    query.prepare(QString("DELETE FROM %1 WHERE _id=?").arg(collection.table));
+    query.prepare(QString("SELECT 1 FROM %1 WHERE _id=?").arg(collection.table));
     query.addBindValue(id);
-    if (!query.exec())
-        return error("storage_error", "Could not delete the record.");
-    if (query.numRowsAffected() == 0)
+    if (!query.exec() || !query.next())
         return error("not_found", "The record does not exist.");
-    if (!query.exec(QString("DELETE FROM alarms WHERE collection_id=%1 AND record_id=%2").arg(collection.id).arg(id))
-            || !transaction.commit())
-        return error("storage_error", "Could not finish deletion.");
+    query.finish();
+    if (!DatabaseManager::getInstance().moveToTrash(collection.id, id) || !transaction.commit())
+        return error("storage_error", "Could not move the record to Trash.");
     return result({{"deleted_record_id", id}}, collection.id);
 }
 
@@ -1160,16 +1194,24 @@ Reply searchRecords(const QSqlDatabase &db, const Collection &collection, const 
     const int limit = qBound(1, args.value("limit").toInt(50), 200);
     const QString filter = StandardModel::searchFilter(collection.id, text);
     QSqlQuery rows(db);
-    const QString where = filter.isEmpty() ? QString() : QString(" WHERE (%1)").arg(filter);
+    QString where = filter.isEmpty() ? QString() : QString(" WHERE (%1)").arg(filter);
+    const int after = args.value("after_id").toInt(-1);
+    if (args.contains("after_id")) {
+        if (after < 0 || offset) return error("invalid_input","Use after_id without an offset.");
+        where += where.isEmpty() ? " WHERE _id>?" : " AND _id>?";
+    }
     rows.prepare(QString("SELECT * FROM %1%2 ORDER BY _id LIMIT ? OFFSET ?").arg(collection.table, where));
+    if (after >= 0) rows.addBindValue(after);
     rows.addBindValue(limit);
     rows.addBindValue(offset);
     if (!rows.exec())
         return error("storage_error", "Could not search the records.");
     QJsonArray items;
     while (rows.next())
-        items.append(readRecord(collection, rows));
-    return result({{"records", items}, {"offset", offset}, {"limit", limit}, {"query", text}});
+        items.append(readRecord(collection, rows, true));
+    QJsonObject page{{"records", items}, {"offset", offset}, {"limit", limit}, {"query", text}};
+    if (items.size() == limit) page.insert("next_after_id",items.last().toObject().value("id"));
+    return result(page);
 }
 
 Reply attachFiles(QSqlDatabase db, const Collection &collection, const QJsonObject &args)
@@ -1312,7 +1354,7 @@ Reply exportCsv(const QSqlDatabase &db, const Collection &collection, const QJso
     while (rows.next()) {
         QStringList line;
         for (int col : columns)
-            line.append(csvEscape(rows.value(col).toString()));
+            line.append(collection.masked.contains(col) ? QString() : csvEscape(rows.value(col).toString()));
         out << line.join(',') << '\n';
         ++count;
     }
@@ -1454,9 +1496,8 @@ Reply searchWorkspace(const QJsonObject &args)
     const auto rows = Organizer::read(problem);
     if (!problem.isEmpty())
         return error("storage_error", problem);
-    for (const auto &row : rows) {
-        if (!row.search.contains(term, Qt::CaseInsensitive))
-            continue;
+    for (int i : Organizer::matching(rows, term)) {
+        const auto &row = rows.at(i);
         if (matches++ < offset || items.size() >= limit)
             continue;
         items.append(QJsonObject{{"collection_id", row.collection}, {"collection", row.name},
@@ -1494,6 +1535,20 @@ Reply templates(const QJsonObject &args, bool create, QSqlDatabase db)
 }
 
 } // namespace
+
+QMap<int, QVariant> WorkspaceApi::derivedValues(int collectionId, int recordId)
+{
+    auto db = DatabaseManager::getInstance().getDatabase();
+    const auto collection = readCollection(db, collectionId);
+    QMap<int, QVariant> values;
+    if (!collection.id || recordId <= 0) return values;
+    QSqlQuery row(db);
+    row.prepare("SELECT * FROM " + collection.table + " WHERE _id=?");
+    row.addBindValue(recordId);
+    if (row.exec() && row.next())
+        recalculate(db, collection, writeFields(collection), row, &values);
+    return values;
+}
 
 WorkspaceApi::Reply WorkspaceApi::execute(const QJsonObject &request)
 {

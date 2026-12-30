@@ -7,6 +7,11 @@
 //-----------------------------------------------------------------------------
 
 #include <QStandardPaths>
+#include <QSqlDriver>
+#include <QSqlRecord>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
 #include "databasemanager.h"
 #include "schemaviews.h"
 #include "../utils/definitionholder.h"
@@ -90,6 +95,123 @@ void DatabaseManager::optimizeDatabaseSize()
     //to free unused space from
     //database file
     query.exec(QString("VACUUM;"));
+}
+
+namespace {
+// A savepoint works inside the GUI's bulk transaction and API transactions too.
+struct TrashChange {
+    QSqlQuery q;
+    bool active;
+    explicit TrashChange(QSqlDatabase db) : q(db), active(q.exec("SAVEPOINT trash_change")) {}
+    ~TrashChange() {
+        if (!active) return;
+        q.finish();
+        q.exec("ROLLBACK TO trash_change");
+        q.exec("RELEASE trash_change");
+    }
+    bool commit() {
+        q.finish();
+        if (!q.exec("RELEASE trash_change")) return false;
+        active = false;
+        return true;
+    }
+};
+
+QString fieldSignature(QSqlDatabase db, const QString &table)
+{
+    QSqlQuery q(db);
+    const auto metadata = db.driver()->escapeIdentifier(table + "_metadata", QSqlDriver::TableName);
+    if (!q.exec("SELECT _id,key,value FROM " + metadata + " WHERE key GLOB 'col[0-9]*_type' ORDER BY key")) return {};
+    QJsonArray fields;
+    while (q.next()) fields.append(QJsonArray{q.value(0).toInt(),q.value(1).toString(),q.value(2).toInt()});
+    return QString::fromUtf8(QJsonDocument(fields).toJson(QJsonDocument::Compact));
+}
+}
+
+bool DatabaseManager::moveToTrash(int collection, int record, int *entry)
+{
+    const auto db = getDatabase();
+    TrashChange change(db);
+    auto &q = change.q;
+    if (!change.active || !q.exec("CREATE TABLE IF NOT EXISTS rowseed_trash("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, collection_id INTEGER, source TEXT, signature TEXT, "
+            "record_id INTEGER, payload TEXT, removed TEXT DEFAULT CURRENT_TIMESTAMP)")) return false;
+    q.prepare("SELECT table_name FROM collections WHERE _id=?");
+    q.addBindValue(collection);
+    if (!q.exec() || !q.next()) return false;
+    const auto source = q.value(0).toString();
+    const auto table = db.driver()->escapeIdentifier(source, QSqlDriver::TableName);
+    const auto signature = fieldSignature(db, source);
+    if (signature.isEmpty()) return false;
+    q.prepare("SELECT * FROM " + table + " WHERE _id=?");
+    q.addBindValue(record);
+    if (!q.exec() || !q.next()) return false;
+    QJsonArray values;
+    const int count = q.record().count();
+    for (int i = 0; i < count; ++i)
+        values.append(q.isNull(i) ? QJsonValue(QJsonValue::Null) : QJsonValue::fromVariant(q.value(i)));
+    QJsonArray alarms;
+    q.prepare("SELECT field_id,date FROM alarms WHERE collection_id=? AND record_id=?");
+    q.addBindValue(collection);
+    q.addBindValue(record);
+    if (!q.exec()) return false;
+    while (q.next()) alarms.append(QJsonArray{q.value(0).toInt(),q.value(1).toString()});
+    if (q.lastError().isValid()) return false;
+    const QJsonObject payload{{"values",values},{"alarms",alarms}};
+    q.prepare("INSERT INTO rowseed_trash(collection_id,source,signature,record_id,payload) VALUES(?,?,?,?,?)");
+    q.addBindValue(collection);
+    q.addBindValue(source);
+    q.addBindValue(signature);
+    q.addBindValue(record);
+    q.addBindValue(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)));
+    if (!q.exec()) return false;
+    const int saved = q.lastInsertId().toInt();
+    q.prepare("DELETE FROM " + table + " WHERE _id=?");
+    q.addBindValue(record);
+    if (!q.exec() || q.numRowsAffected() != 1) return false;
+    q.prepare("DELETE FROM alarms WHERE collection_id=? AND record_id=?");
+    q.addBindValue(collection);
+    q.addBindValue(record);
+    if (!q.exec() || !change.commit()) return false;
+    if (entry) *entry = saved;
+    return true;
+}
+
+bool DatabaseManager::restoreFromTrash(int entry)
+{
+    const auto db = getDatabase();
+    TrashChange change(db);
+    auto &q = change.q;
+    if (!change.active) return false;
+    q.prepare("SELECT source,signature,payload,collection_id,record_id FROM rowseed_trash t JOIN collections c "
+              "ON c._id=t.collection_id AND c.table_name=t.source WHERE t.id=?");
+    q.addBindValue(entry);
+    if (!q.exec() || !q.next()) return false;
+    const auto source = q.value(0).toString();
+    if (fieldSignature(db, source) != q.value(1).toString()) return false;
+    const auto payload = QJsonDocument::fromJson(q.value(2).toByteArray()).object();
+    const auto values = payload.value("values").toArray();
+    const int collection = q.value(3).toInt(), record = q.value(4).toInt();
+    if (values.isEmpty() || values.first().toInt() != record) return false;
+    QStringList slotsList;
+    for (int i = 0; i < values.size(); ++i) slotsList << "?";
+    const auto table = db.driver()->escapeIdentifier(source, QSqlDriver::TableName);
+    q.prepare("INSERT INTO " + table + " VALUES(" + slotsList.join(',') + ")");
+    for (const auto &v : values) q.addBindValue(v.toVariant());
+    if (!q.exec()) return false;
+    for (const auto &item : payload.value("alarms").toArray()) {
+        const auto alarm = item.toArray();
+        if (alarm.size() != 2) return false;
+        q.prepare("INSERT INTO alarms(collection_id,field_id,record_id,date) VALUES(?,?,?,?)");
+        q.addBindValue(collection);
+        q.addBindValue(alarm.at(0).toInt());
+        q.addBindValue(record);
+        q.addBindValue(alarm.at(1).toString());
+        if (!q.exec()) return false;
+    }
+    q.prepare("DELETE FROM rowseed_trash WHERE id=?");
+    q.addBindValue(entry);
+    return q.exec() && q.numRowsAffected() == 1 && change.commit();
 }
 
 void DatabaseManager::truncateTable(const QString &tableName)
@@ -189,28 +311,22 @@ void DatabaseManager::openDatabase()
     int version = getDatabaseVersion();
     if (version < DefinitionHolder::DATABASE_VERSION) {
         //create backup in case the upgrade fails
-        if (!QFile::copy(m_databasePath, m_databasePath + ".backup")) {
+        QSqlQuery snapshot(database);
+        snapshot.prepare("VACUUM INTO ?");
+        snapshot.addBindValue(m_databasePath + ".backup");
+        if (QFile::exists(m_databasePath + ".backup") || !snapshot.exec()) {
             QMessageBox::critical(nullptr, QObject::tr("Database Version Upgrade Failed"),
                                   QObject::tr("Failed to create database backup!"));
             closeDatabase();
             return;
         }
 
-        if (!upgradeDatabase(version)) {
+        // Keep all DDL and the version marker in one SQLite transaction.
+        if (!database.transaction() || !upgradeDatabase(version) || !database.commit()) {
+            database.rollback();
             QMessageBox::critical(nullptr, QObject::tr("Database Version Upgrade Failed"),
-                                  QObject::tr("Failed to upgrade the database file: db_version %1")
-                                  .arg(version));
+                                  QObject::tr("Upgrade failed. The snapshot is at %1.").arg(m_databasePath + ".backup"));
             closeDatabase();
-
-            //restore backup
-            if ((!QFile::remove(m_databasePath)) ||
-                    (!QFile::copy(m_databasePath + ".backup", m_databasePath))) {
-                QMessageBox::critical(nullptr, QObject::tr("Database Version Upgrade Failed"),
-                                      QObject::tr("Failed to restore database backup"));
-            } else {
-                QFile::remove(m_databasePath + ".backup");
-            }
-
             return;
         }
 
@@ -463,9 +579,6 @@ bool DatabaseManager::upgradeDatabase(const int oldVersion)
 
         //correct NULL _id records if any by adding PRIMARY KEY constraint
         if (collectionsToFix.size() > 0) {
-            //start transaction to speed up writes
-            db.transaction();
-
             foreach (QString tableName, collectionsToFix) {
                 //get original CREATE TABLE statement
                 error |= !query.exec(QString("SELECT sql FROM sqlite_master "
@@ -490,8 +603,6 @@ bool DatabaseManager::upgradeDatabase(const int oldVersion)
                 }
             }
 
-            //commit transaction
-            db.commit();
         }
 
         if (error)  {

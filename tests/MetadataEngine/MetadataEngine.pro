@@ -6,3 +6,6 @@ TEMPLATE = app
 include(../database-test.pri)
 
 SOURCES += tst_metadataenginetest.cpp
+
+SOURCES += ../../components/backupmanager.cpp
+HEADERS += ../../components/backupmanager.h

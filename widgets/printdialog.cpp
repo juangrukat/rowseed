@@ -477,8 +477,8 @@ QString PrintDialog::renderReport(const QPrinter *printer)
 
 QString PrintDialog::textTypeItemHtml(const QVariant &data, int fieldId)
 {
-    Q_UNUSED(fieldId);
-
+    const auto props = m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, fieldId, m_collectionId);
+    if (MetadataPropertiesParser(props).getValue("secret") == "1") return {};
     return data.toString().toHtmlEscaped().replace("\n", "<br />");
 }
 

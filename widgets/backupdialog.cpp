@@ -23,9 +23,10 @@
 BackupDialog::BackupDialog(QWidget *parent) :
     QDialog(parent),
     ui(new Ui::BackupDialog),
-    m_backupFileRestored(false)
+    m_backupFileRestored()
 {
     ui->setupUi(this);
+    ui->resultLabel->setTextFormat(Qt::PlainText);
 
     //components
     m_backupManager = new BackupManager(this);
@@ -63,8 +64,8 @@ BackupDialog::BackupDialog(QWidget *parent) :
             this, SLOT(backupTaskFailed(QString)));
     connect(m_backupManager, SIGNAL(exportCompleted()),
             this, SLOT(exportCompletedSlot()));
-    connect(m_backupManager, SIGNAL(importCompleted()),
-            this, SLOT(importCompletedSlot()));
+    connect(m_backupManager, SIGNAL(importCompleted(QString)),
+            this, SLOT(importCompletedSlot(QString)));
 }
 
 BackupDialog::~BackupDialog()
@@ -72,7 +73,7 @@ BackupDialog::~BackupDialog()
     delete ui;
 }
 
-bool BackupDialog::backupRestored()
+QString BackupDialog::backupRestored()
 {
     return m_backupFileRestored;
 }
@@ -169,7 +170,7 @@ void BackupDialog::restoreButtonClicked()
 {
     ui->stackedWidget->setCurrentIndex(3);
     ui->progressLabel->setText(tr("Importing..."));
-    ui->cancelBackupProgressButton->setEnabled(false);
+    ui->cancelBackupProgressButton->setEnabled(true);
     m_backupManager->startImport(ui->importDestLineEdit->text());
 }
 
@@ -196,16 +197,16 @@ void BackupDialog::exportCompletedSlot()
     ui->finishButton->setEnabled(true);
 }
 
-void BackupDialog::importCompletedSlot()
+void BackupDialog::importCompletedSlot(const QString &path)
 {
-    ui->resultLabel->setText(tr("Backup restored successfully!"));
+    ui->resultLabel->setText(tr("Restored to %1. The original workspace is unchanged.").arg(path));
     ui->progressBar->hide();
     ui->progressLabel->hide();
     ui->cancelBackupProgressButton->setEnabled(false);
     ui->finishButton->setEnabled(true);
 
     //set restored property
-    m_backupFileRestored = true;
+    m_backupFileRestored = path;
 }
 
 

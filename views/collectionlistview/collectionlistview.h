@@ -58,6 +58,9 @@ public:
     /** Set safe editing mode (disable editing actions) */
     void setSafeEditMode(const bool &safeMode);
 
+signals:
+    void collectionsChanged();
+
 protected:
     void currentChanged(const QModelIndex &current, const QModelIndex &previous);
     void contextMenuEvent(QContextMenuEvent *event);

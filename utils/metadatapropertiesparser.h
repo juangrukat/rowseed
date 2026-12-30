@@ -14,6 +14,7 @@
 //-----------------------------------------------------------------------------
 
 #include <QtCore/QHash>
+#include <QString>
 
 
 //-----------------------------------------------------------------------------
@@ -32,16 +33,15 @@ class MetadataPropertiesParser
 public:
     /** Construct a metadata parser with the given metadata string */
     MetadataPropertiesParser(const QString &metadataString);
-    ~MetadataPropertiesParser();
 
     /** Return the value for the specified metadata property key */
-    QString getValue(const QString &key);
+    QString getValue(const QString &key) const;
 
     /** Return the size of the map */
     int size() const;
 
 private:
-    QHash<QString, QString> *m_propertiesMap;
+    QHash<QString, QString> m_propertiesMap;
 };
 
 #endif // METADATAPROPERTIESPARSER_H

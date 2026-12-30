@@ -414,8 +414,8 @@ void ExportDialog::initRecordListToExport()
 
 QString ExportDialog::textTypeItemText(const QVariant &data, int fieldId)
 {
-    Q_UNUSED(fieldId)
-
+    const auto display = m_metadataEngine->getFieldProperties(MetadataEngine::DisplayProperty, fieldId, m_collectionId);
+    if (MetadataPropertiesParser(display).getValue("secret") == "1") return {};
     return data.toString();
 }
 

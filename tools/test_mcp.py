@@ -142,6 +142,11 @@ async def exercise(client, folder):
     await call("rename_collection", collection_id=cid, name="Warehouse")
     assert (await call("describe_collection", collection_id=cid))["name"] == "Warehouse"
     assert (await call("search_records", collection_id=cid, query="002"))["records"]
+    first = await call("search_records", collection_id=cid, query="00", limit=1)
+    cursor = first["next_after_id"]
+    second = await call("search_records", collection_id=cid, query="00", limit=1, after_id=cursor)
+    assert second["records"][0]["id"] > cursor
+    await call("search_records", collection_id=cid, query="00", offset=1, after_id=cursor, failure="invalid_input")
     form = await call("get_form", collection_id=cid)
     layout = {"collection_id": cid, "placements": form["placements"]}
     assert (await call("preview_form", **layout))["valid"]
@@ -352,6 +357,7 @@ async def exercise(client, folder):
             ef["Items"]: '[{"Part":"Frame","Qty":"2"}]',
         },
     )
+    assert ext_rec["values"][ef["Key"]] is None
     assert ext_rec["values"][ef["Seq"]] == "AST-0001"
     assert len(ext_rec["values"][ef["UID"]]) == 36
     await call(
@@ -403,6 +409,8 @@ async def exercise(client, folder):
         },
     )
     rollup_fid = str(added_rollup["added_field_id"])
+    live = await call("list_records", collection_id=ext_id)
+    assert float(live["records"][0]["values"][rollup_fid]) == 3.0
     refreshed = await call(
         "update_record",
         collection_id=ext_id,

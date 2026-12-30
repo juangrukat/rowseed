@@ -16,10 +16,8 @@
 // Public
 //-----------------------------------------------------------------------------
 
-MetadataPropertiesParser::MetadataPropertiesParser(const QString &metadataString) :
-    m_propertiesMap(0)
+MetadataPropertiesParser::MetadataPropertiesParser(const QString &metadataString)
 {
-    m_propertiesMap = new QHash<QString, QString>();
 
     //parse
     QString s;
@@ -30,25 +28,17 @@ MetadataPropertiesParser::MetadataPropertiesParser(const QString &metadataString
         pair = s.split(":", Qt::SkipEmptyParts);
         if (pair.size() == 2) {
             //add key-value pair to map
-            m_propertiesMap->insert(pair.at(0), pair.at(1));
+            m_propertiesMap.insert(pair.at(0), pair.at(1));
         }
     }
 }
 
-MetadataPropertiesParser::~MetadataPropertiesParser()
+QString MetadataPropertiesParser::getValue(const QString &key) const
 {
-    if (m_propertiesMap) {
-        m_propertiesMap->clear();
-        delete m_propertiesMap;
-    }
-}
-
-QString MetadataPropertiesParser::getValue(const QString &key)
-{
-    return m_propertiesMap->value(key, ""); //empty string means not found
+    return m_propertiesMap.value(key, ""); //empty string means not found
 }
 
 int MetadataPropertiesParser::size() const
 {
-    return m_propertiesMap->size();
+    return m_propertiesMap.size();
 }

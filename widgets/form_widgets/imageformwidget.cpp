@@ -506,44 +506,10 @@ void ImageFormWidget::deleteActionTriggered()
     int r = box.exec();
     if (r == QMessageBox::No) return;
 
-    FileManager fm(this);
-    MetadataEngine *meta = &MetadataEngine::getInstance();
-
-    QProgressDialog pd(this);
-    pd.setWindowModality(Qt::WindowModal);
-    pd.setWindowTitle(tr("Deleting file"));
-    pd.setLabelText(tr("Deleting image file... Please wait!"));
-    pd.setRange(0, 0);
-    pd.setValue(-1);
-
-    connect(&fm, SIGNAL(removeFileCompletedSignal(QString)),
-            &pd, SLOT(close()));
-    connect(&fm, SIGNAL(fileOpFailed()),
-            &pd, SLOT(close()));
-
-    //remove file
-    QString fileName, hashName, origDirPath;
-    QDateTime dateAdded;
-    meta->getContentFile(m_currentFileId,
-                         fileName,
-                         hashName,
-                         dateAdded,
-                         origDirPath);
-    fm.startRemoveFile(hashName);
-
-    //wait until file has been copied
-    pd.exec();
-
-    //save changes
+    // Detach only. Other records and undo history may still use this file.
     m_currentFileId = 0;
     setData(QVariant());
     validateData();
-
-    //clear undo stack
-    QUndoStack *stack = MainWindow::getUndoStack();
-    if (stack) {
-        stack->clear();
-    }
 }
 
 void ImageFormWidget::openActionTriggered()
@@ -629,21 +595,18 @@ void ImageFormWidget::importImage(const QString &file)
         //if user dragged the image from and to the image label (same image)
         if (file.contains(hashName)) return;
 
-        fm.startRemoveFile(hashName);
-
-        //clear data (save empty state)
-        m_currentFileId = 0;
-        setData(QVariant());
-        validateData();
     }
 
+    m_lastFileHashResult.clear();
     //add file
     fm.startAddFile(file);
 
     //wait until file has been copied
     pd.exec();
 
-    //save changes
-    m_currentFileId = meta->getContentFileId(m_lastFileHashResult);
+    if (m_lastFileHashResult.isEmpty()) return;
+    const int added = meta->getContentFileId(m_lastFileHashResult);
+    if (added <= 0) return;
+    m_currentFileId = added;
     validateData();
 }

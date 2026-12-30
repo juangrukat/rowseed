@@ -949,16 +949,16 @@ def delete_field(collection_id: int, field_id: int, revision: str | None = None)
 
 @app.tool()
 def list_records(
-    collection_id: int, offset: int = 0, limit: int = 50, view: str | None = None
+    collection_id: int, offset: int = 0, limit: int = 50, view: str | None = None, after_id: int | None = None
 ) -> dict[str, Any]:
-    """Read up to 100 records with revisions, optionally using a named saved view and its sort order."""
-    return request("list_records", collection_id=collection_id, offset=offset, limit=limit, view=view)
+    """Read up to 100 records. Pass next_after_id as after_id for the next page without a view or offset."""
+    return request("list_records", collection_id=collection_id, offset=offset, limit=limit, view=view, after_id=after_id)
 
 
 @app.tool()
-def search_records(collection_id: int, query: str, offset: int = 0, limit: int = 50) -> dict[str, Any]:
+def search_records(collection_id: int, query: str, offset: int = 0, limit: int = 50, after_id: int | None = None) -> dict[str, Any]:
     """Search records in a collection matching a text query."""
-    return request("search_records", collection_id=collection_id, query=query, offset=offset, limit=limit)
+    return request("search_records", collection_id=collection_id, query=query, offset=offset, limit=limit, after_id=after_id)
 
 
 @app.tool()

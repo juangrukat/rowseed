@@ -226,14 +226,14 @@ private:
 class NewRecordCommand : public QUndoCommand
 {
 public:
-    NewRecordCommand();
+    NewRecordCommand(int collection, int record, QUndoCommand *parent = nullptr);
     ~NewRecordCommand();
 
     void undo();
     void redo();
 
 private:
-    bool m_avoidConstructorRedo;
+    int m_collection, m_record, m_entry = 0;
 };
 
 
@@ -250,7 +250,7 @@ private:
 class DeleteRecordCommand : public QUndoCommand
 {
 public:
-    DeleteRecordCommand(int row, QUndoCommand *parent = nullptr);
+    DeleteRecordCommand(int collection, int record, int entry, QUndoCommand *parent = nullptr);
     ~DeleteRecordCommand();
 
     void undo();
@@ -258,34 +258,10 @@ public:
 
 private:
     bool m_avoidConstructorRedo;
-    int m_rowToDelete;
-    QList<QVariant> m_dataList;
+    int m_collection, m_record, m_entry;
+    bool m_restored = false;
 };
 
-
-//-----------------------------------------------------------------------------
-// DuplicateRecordCommand
-//-----------------------------------------------------------------------------
-
-/**
-  * \class DuplicateRecordCommand
-  * \brief Command to undo/redo record duplication.
-  * \author Giorgio Wicklein - GIOWISYS Software
-  * \date 03/08/2012
-  */
-class DuplicateRecordCommand : public QUndoCommand
-{
-public:
-    DuplicateRecordCommand(int row, QUndoCommand *parent = nullptr);
-    ~DuplicateRecordCommand();
-
-    void undo();
-    void redo();
-
-private:
-    bool m_avoidConstructorRedo;
-    int m_rowToDuplicate;
-};
 
 #endif // UNDOCOMMANDS_H
 

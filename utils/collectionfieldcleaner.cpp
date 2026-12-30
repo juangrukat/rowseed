@@ -27,16 +27,6 @@ CollectionFieldCleaner::CollectionFieldCleaner(QObject *parent) :
 void CollectionFieldCleaner::cleanField(int collectionId, int fieldId)
 {
     switch (m_metadataEngine->getFieldType(fieldId, collectionId)) {
-    case MetadataEngine::ImageType:
-    case MetadataEngine::FilesType:
-    {
-        //delete all files
-        //get all file ids
-        QStringList fileIdList = m_metadataEngine->getAllCollectionContentFiles(collectionId, fieldId);
-        //rm files
-        m_metadataEngine->removeContentFile(fileIdList);
-    }
-        break;
     case MetadataEngine::DateType:
     {
         //delete all alarm triggers if any

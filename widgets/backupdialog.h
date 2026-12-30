@@ -40,7 +40,7 @@ public:
     ~BackupDialog();
 
     /** Whether a backup file has been restored */
-    bool backupRestored();
+    QString backupRestored();
 
 public slots:
     void reject();
@@ -58,11 +58,11 @@ private slots:
     void progressSlot(int currentStep, int totalSteps);
     void backupTaskFailed(const QString &error);
     void exportCompletedSlot();
-    void importCompletedSlot();
+    void importCompletedSlot(const QString &path);
     
 private:
     Ui::BackupDialog *ui;
-    bool m_backupFileRestored;
+    QString m_backupFileRestored;
     BackupManager *m_backupManager;
 };
 

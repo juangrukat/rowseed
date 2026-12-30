@@ -7,6 +7,7 @@
 //-----------------------------------------------------------------------------
 
 #include "standardmodel.h"
+#include "../components/workspaceapi.h"
 #include "../components/databasemanager.h"
 #include "../components/metadataengine.h"
 #include "../utils/metadatapropertiesparser.h"
@@ -63,7 +64,14 @@ void StandardModel::sort(int column, Qt::SortOrder order)
     emit modelSortedSignal(column);
 }
 
-void StandardModel::addRecord()
+// Capture the inserted SQLite id before any alarm inserts or view sorting.
+static int insertedRecordId()
+{
+    QSqlQuery query(DatabaseManager::getInstance().getDatabase());
+    return query.exec("SELECT last_insert_rowid()") && query.next() ? query.value(0).toInt() : 0;
+}
+
+int StandardModel::addRecord()
 {
     QSqlRecord newRecord(record());
 
@@ -132,11 +140,12 @@ void StandardModel::addRecord()
         }
     }
 
-    insertRecord(-1, newRecord);
+    return insertRecord(-1, newRecord) ? insertedRecordId() : 0;
 }
 
-void StandardModel::duplicateRecord(int row)
+int StandardModel::duplicateRecord(int row)
 {
+    if (!index(row,0).isValid()) return 0;
     QSqlRecord original(record(row));
     QSqlRecord duplicate(record());
 
@@ -162,7 +171,7 @@ void StandardModel::duplicateRecord(int row)
                 if (!copy) {
                     for (int file : copiedAttachments)
                         attachments.discardLocalAttachment(file);
-                    return;
+                    return 0;
                 }
                 copiedAttachments.append(copy);
                 ids += QString::number(copy) + ",";
@@ -209,26 +218,21 @@ void StandardModel::duplicateRecord(int row)
     if (!insertRecord(-1, duplicate)) {
         for (int file : copiedAttachments)
             attachments.discardLocalAttachment(file);
-        return;
+        return 0;
     }
 
-    //alarm property handler for date type fields
-    //this is here because the last inserted record id is needed
-    //add alarms if any (in case of date field type with alarm property)
-    if (addToAlarmsTable.size()) {
-        AlarmManager a(this);
-        const int collectionId = m_collectionId;
-        bool ok;
-        //get last record id (the id of the just inserted record)
-        int recordId = index(realRowCount() - 1, 0).data().toInt(&ok);
-        if (ok) {
-            QHash<int, QDateTime>::iterator i = addToAlarmsTable.begin();
-            while (i != addToAlarmsTable.end()) {
-                a.addOrUpdateAlarm(collectionId, i.key(), recordId, i.value());
-                ++i;
-            }
-        }
+    const int recordId = insertedRecordId();
+    if (recordId && !addToAlarmsTable.isEmpty()) {
+        AlarmManager alarms(this);
+        for (auto it = addToAlarmsTable.begin(); it != addToAlarmsTable.end(); ++it)
+            alarms.addOrUpdateAlarm(m_collectionId,it.key(),recordId,it.value());
     }
+    return recordId;
+}
+
+bool StandardModel::deleteRowFromTable(int row)
+{
+    return DatabaseManager::getInstance().moveToTrash(m_collectionId, index(row, 0).data().toInt());
 }
 
 bool StandardModel::removeRows(int row, int count, const QModelIndex &parent)
@@ -288,31 +292,19 @@ void StandardModel::recalculateRow(int row)
     if (row < 0 || !m_collectionId)
         return;
     const int count = m_metadataEngine->getFieldCount(m_collectionId);
-    QList<QPair<int, QString>> calcCols;
-    QHash<QString, QVariant> values;
     for (int col = 1; col < count; ++col) {
-        const QString name = m_metadataEngine->getFieldName(col, m_collectionId).trimmed().toLower();
-        values.insert(name, data(index(row, col)));
-        if (m_metadataEngine->getFieldType(col, m_collectionId) == MetadataEngine::TextType) {
-            MetadataPropertiesParser disp(m_metadataEngine->getFieldProperties(
-                                              MetadataEngine::DisplayProperty, col, m_collectionId));
-            if (disp.getValue("calc") == "1") {
-                QString formula = disp.getValue("formula");
-                formula.replace("\\colon", ":").replace("\\semicolon", ";");
-                if (!formula.isEmpty())
-                    calcCols.append({col, formula});
-            }
+        if (m_metadataEngine->getFieldType(col,m_collectionId) != MetadataEngine::TextType) continue;
+        const MetadataPropertiesParser props(m_metadataEngine->getFieldProperties(
+            MetadataEngine::DisplayProperty,col,m_collectionId));
+        if (props.getValue("calc") != "1" && props.getValue("lookup") != "1"
+            && props.getValue("rollup") != "1") continue;
+        const auto values = WorkspaceApi::derivedValues(m_collectionId,index(row,0).data().toInt());
+        for (auto it = values.cbegin(); it != values.cend(); ++it) {
+            const auto target = index(row,it.key());
+            if (data(target) != it.value())
+                QSqlTableModel::setData(target,it.value(),Qt::EditRole);
         }
-    }
-    if (calcCols.isEmpty())
-        return;
-    for (const auto &entry : calcCols) {
-        const QString computed = FormulaEvaluator::evaluate(entry.second, values);
-        const QModelIndex target = index(row, entry.first);
-        if (data(target).toString() != computed) {
-            QSqlTableModel::setData(target, computed, Qt::EditRole);
-            values.insert(m_metadataEngine->getFieldName(entry.first, m_collectionId).trimmed().toLower(), computed);
-        }
+        break;
     }
 }
 
@@ -335,7 +327,9 @@ QString StandardModel::searchFilter(int collection, const QString &query, bool l
         for (const auto &entry : obj.value("rules").toArray()) {
             const auto r = entry.toObject();
             const int col = r.value("col").toInt();
-            if (col < 1 || col >= fieldCount)
+            if (col < 1 || col >= fieldCount ||
+                MetadataPropertiesParser(MetadataEngine::getInstance().getFieldProperties(
+                    MetadataEngine::DisplayProperty, col, collection)).getValue("secret") == "1")
                 return "0";
             const QString op = r.value("op").toString();
             const QString val = r.value("val").toString();
@@ -385,15 +379,22 @@ QString StandardModel::searchFilter(int collection, const QString &query, bool l
         if (type == MetadataEngine::ComboboxType) {
             const auto display = metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection);
             QStringList ids;
-            const auto labels = CascadeChoices::paths(CascadeChoices::tree(display));
+            const auto labels = CascadeChoices::labels(display);
             for (auto it = labels.cbegin(); it != labels.cend(); ++it) {
                 if (it.value().contains(term, Qt::CaseInsensitive))
                     ids.append("'" + QString(it.key()).replace("'", "''") + "'");
             }
-            if (!ids.isEmpty())
-                matches.append(QString("\"%1\" IN (%2)").arg(column).arg(ids.join(',')));
+            if (MetadataPropertiesParser(display).getValue("multiSelect") == "1") {
+                for (const auto &id : ids)
+                    matches.append(QString("instr(',' || \"%1\" || ',', ',' || %2 || ',') > 0").arg(column).arg(id));
+            } else if (!ids.isEmpty()) {
+                matches.append(QString("CAST(\"%1\" AS TEXT) IN (%2)").arg(column).arg(ids.join(',')));
+            }
         } else if (type == MetadataEngine::TextType || type == MetadataEngine::NumericType ||
                    type == MetadataEngine::EmailTextType || type == MetadataEngine::URLTextType) {
+            if (type == MetadataEngine::TextType && MetadataPropertiesParser(
+                    metadata.getFieldProperties(MetadataEngine::DisplayProperty, column, collection)).getValue("secret") == "1")
+                continue;
             matches.append(QString("\"%1\" LIKE '%%2%'").arg(column).arg(escaped)
                            + (literal ? " ESCAPE '!'" : ""));
         }

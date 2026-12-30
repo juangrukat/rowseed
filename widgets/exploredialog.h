@@ -39,7 +39,9 @@ private:
     QPushButton *scan, *duplicates, *similar, *apply, *open, *more;
     QLabel *summary;
     QStringListModel *tags;
-    QList<Organizer::Record> rows;
+    QList<Organizer::Record> rows, previousTags;
+    QPushButton *undoTags;
+    QColor filterColor;
     QMap<QString, Organizer::Analysis> analyses;
     QMap<QByteArray, int> copies;
     QString reference;

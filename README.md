@@ -1,100 +1,99 @@
 # Rowseed
 
-**A local-first desktop organizer for files, projects and personal records.** Keep photos, bookmarks, receipts and tasks in one searchable workspace. Rowseed stores your data in SQLite and your attachments in a regular folder. No account is required.
+A desktop database for things you want to keep, find and use again. Build a photo library, track a project or catalogue a collection with your own fields. Rowseed keeps records in SQLite and attachments in a folder on your computer. You can work offline without an account.
 
-[Download Rowseed](https://github.com/juangrukat/rowseed/releases/latest) · [Build Rowseed](#build-rowseed) · [Try sample data](#try-sample-data) · [Browse templates](#templates-and-fields) · [Save browser links](tools/capture/README.md) · [Automate Rowseed](#automation)
+[Download for Mac](https://github.com/juangrukat/rowseed/releases/download/v2.7.2/Rowseed-2.7.2-macos-arm64.dmg) · [First collection](#your-first-collection) · [Backups](#protect-your-workspace) · [Automation](#automation) · [Build from source](#build-rowseed)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/visual-library-dark.png">
   <img src="docs/screenshots/visual-library.png" alt="Visual Library with three botanical photo cards, favorites, ratings and saved views" width="100%">
 </picture>
 
-## Install Rowseed
+## Install on macOS
 
-Choose your installer under **Assets** on the [releases page](https://github.com/juangrukat/rowseed/releases/latest). Quit Rowseed and back up your workspace folder before upgrading.
+The **Rowseed 2.7.2** disk image is for **Apple Silicon running macOS 27.2 or later**. The bundled Qt libraries set the minimum version. For earlier packages, see [all releases](https://github.com/juangrukat/rowseed/releases).
 
-| Platform | Installation |
+1. If you are upgrading, quit Rowseed and copy your entire workspace to a safe location.
+2. Download `Rowseed-2.7.2-macos-arm64.dmg` and [SHA256SUMS](https://github.com/juangrukat/rowseed/releases/download/v2.7.2/SHA256SUMS) to the same folder. Run `shasum -a 256 -c SHA256SUMS` there and check that the image reports `OK`.
+3. Open the disk image, drag **Rowseed** to **Applications**, then eject the image.
+4. Launch Rowseed from Applications. This build is ad hoc signed and has no Apple notarization. If macOS blocks it, verify the source and checksum before using **System Settings → Privacy & Security → Open Anyway**.
+
+## Your first collection
+
+Choose **New from Template**. Each collection has its own fields and three views of the same records. Use **Cards** to browse, **Form** to edit one record, and **Table** to compare rows or check totals.
+
+| Start with | Try this |
 | --- | --- |
-| macOS 13 or later on Apple Silicon | Open the `.dmg` and drag Rowseed into Applications. |
-| Windows x64 | Run the `.exe` installer and start Rowseed from the Start menu. |
-| Ubuntu 24.04 x86-64 | Open a terminal in the download folder and run `sudo apt install ./Rowseed-*-ubuntu24.04-amd64.deb` with one version in that folder. |
+| Visual Library | Drop files on the grid. Rowseed copies them and leaves the originals in place. Press **F** to mark a favorite. |
+| Projects & Tasks | Add a due date and status, then open **Explore → Board** to move tasks between stages. |
+| Home Inventory | Attach receipts and calculate totals with `[Unit Value] * [Quantity]`. |
+| Contacts, Books, Recipes or Vehicles | Adapt the template to your collection, or start with a blank form. |
 
-The Mac app is locally signed and has no Apple notarization. The Windows installer is unsigned. Both systems may show a warning. Check the download against the release’s `SHA256SUMS` before opening it. On macOS, if you trust the download and macOS blocks it, look for **Open Anyway** in **System Settings → Privacy & Security** after attempting to open the app.
+Press **Space** in Cards or Table to browse attachments. Zoom photos, step through a gallery or play audio and video. PDFs open in your system viewer. Drag cards out to copy attachments into other apps.
 
-## Start a visual library
+Group collections under **Folders** using paths such as `Studio/Clients`. Choose **Saved → Save current view** to keep a filter, sort order and card size. Reopening the view shows the records that match now.
 
-1. Choose **New from Template → Visual Library** and name the collection.
-2. Drop files onto the card grid or choose **Add files**. Rowseed copies each file into the workspace and leaves the original in place.
-3. Double-click a card or press **Space** to open its form. Add comma-separated tags, a rating, a source link or notes.
-4. Press **F** to mark a favorite. Use **Favorites**, **Top rated** or **Untagged** in the sidebar to narrow the grid.
+## Search across collections
 
-To keep your own combination of filters, sort order, layout and card size, choose **Saved → Save current view**. Reopen the view to see matching records.
-
-The optional [Save to Rowseed extension](tools/capture/README.md) saves a reviewed page title, URL, tags and notes from Chrome or Brave on macOS. It stores a bookmark without downloading the page.
-
-## Find records and compare files
-
-Open **Explore** with **⌘ Shift F** on macOS or **Ctrl Shift F** on Windows and Linux. Search all collections by title, note, tag, choice label, link or filename. Double-click a result to open the original record.
+Open **Explore** with **⌘ Shift F** on Mac or **Ctrl Shift F** on Windows and Linux. Search notes, titles, tags, choice labels and filenames. Double-click a result to open its record. Save frequent searches as smart folders.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/explore-files-dark.png">
   <img src="docs/screenshots/explore-files.png" alt="Explore showing four photos with dimensions, file sizes and workspace copy counts" width="100%">
 </picture>
 
-In **Files**, choose **Analyze files**. The **Copies** column counts identical files across the workspace, even when the current view shows only one collection. In the example, `calendula.jpg` and `Marigold.jpg` share the same content.
+In **Files**, choose **Analyze files**. Filter by color, compare similar images or find identical copies by SHA-256. Similarity is a suggestion. Analysis leaves files in place. On macOS you can also review local Apple Vision tag suggestions. **Undo tags** reverses the last tag operation while Explore stays open.
 
-| Action | What happens |
-| --- | --- |
-| **Exact duplicates** | Shows files with matching SHA-256 digests. The scan leaves every copy in place. |
-| **Similar images** | Compares the selected preview with other images by color and layout. Treat matches as suggestions. |
-| **Suggest tags** | On macOS, Apple Vision suggests labels locally. Review a label before applying it. |
-| **Add tag**, **Remove tag** or **Rename tag** | Select multiple records with a **Tags** text field to edit them together. Bulk changes require confirmation and cannot be undone. |
-
-## Plan a project
-
-Start with **Projects & Tasks**, add a few tasks with due dates, then open **Explore → Board**. Select a card and choose **Move selected** to update its status. Double-click a card to edit the full record.
+Use **Board** to group records by a single-choice field, preferably Status. **Calendar** and **Timeline** use the first date field, falling back to a creation or modification timestamp.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/project-board-dark.png">
   <img src="docs/screenshots/project-board.png" alt="Eight project tasks grouped into To Do, In Progress, Waiting and Done" width="100%">
 </picture>
 
-The board uses a single-choice field, preferring **Status**. **Calendar** marks days with records. **Timeline** lists them in date order. Both use the first date field and fall back to a creation or modification timestamp.
+## Design forms and edit records
 
-## Templates and fields
-
-Switch between **Form** for individual records, **Table** for editing and totals, and **Cards** for visual browsing. All three views share the same records.
+Add text, Markdown, numbers, dates, reminders, ratings, barcodes, cascading choices, signatures and attachments. Use a link field to connect records, a lookup to display a related value or a rollup to summarize related rows. **View → Inspector** shows details and incoming links. Conditional fields can appear when another field matches a value.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/inventory-table-dark.png">
   <img src="docs/screenshots/inventory-table.png" alt="Home Inventory with five purchases and a summary of unit values and quantities" width="100%">
 </picture>
 
-| Template | Example |
+Paste up to 1,000 tab-separated rows without headers using **Edit → Paste as New Records**. To update several records, copy one row and choose **Fill Selected Records from Clipboard**. Check the starting field and record count before confirming. Rowseed creates a recovery point before filling.
+
+## Protect your workspace
+
+The default workspace is `~/Documents/Rowseed`. It contains `data.db`, `files/` and local `backups/`. Quit Rowseed before moving the whole folder. Use **File → Switch Workspace → Open Workspace Folder** to reopen it.
+
+| Goal | How to do it |
 | --- | --- |
-| Visual Library | Collect references, tag photos and save source links. |
-| Home Inventory | Track purchases, warranties and total value with `[Unit Value] * [Quantity]`. |
-| Projects & Tasks | Group work by status and track due dates, progress and attachments. |
-| Expense Tracker | Record amounts and categories alongside receipts. |
-| Contacts | Keep phone numbers, email addresses, locations and portraits together. |
-| Book Library | Record reading progress, ratings and notes. |
-| Movies & TV | Collect posters, trailers, reviews and watch status. |
-| Recipes | Store ingredients, steps, photos and preparation times. |
-| Vehicle Maintenance | Log service history, mileage, repair costs and invoices. |
+| Recover a deleted record | Open **File → Record Trash**. Restore keeps the original ID and reminders. A conflicting ID or changed schema stops restoration. |
+| Protect against disk failure | Choose a different drive in **Preferences → General**. Automatic backups run on quit and every 24 hours while open. The default retention is five automatic snapshots. |
+| Save a portable copy | Use **File → Backup** to export a self-contained archive. Automatic snapshots and recovery points share an adjacent `objects/` folder. Keep that directory with the snapshots. |
+| Restore a workspace | Choose a backup in **File → Backup**. Rowseed validates the database and attachments and opens a separate `Restored-*` workspace. Older SYMP archives lack checksums. Older releases cannot read the new format. |
+| Check for problems | **File → Check Workspace Health** checks database integrity, reports missing or detached files and verifies incremental snapshots. **Show Recovery Points** opens the local backup folder. |
 
-<details>
-<summary>Build a custom collection with 23 field types</summary>
+**Masked fields are stored unencrypted** in the database, Trash and backups. Rowseed hides them in standard record responses, readable SQL views, reports, PDFs and CSV exports. Anyone with raw database access can read them.
 
-| Category | Field Types |
-| :--- | :--- |
-| **Text & Notes** | Text (single-line or multi-line, defaults & auto-increment), Markdown Note (with live Preview), Section Heading |
-| **Numbers & Formulas** | Number (decimal, scientific, currency, percentage, defaults & auto-increment), Calculation (`[Price] * [Quantity]`, `$today`, `$now`), Progress bar, Rating (1–10 stars) |
-| **Dates & Reminders** | Date & Time (with built-in calendar picker & reminders), Creation Date, Modification Date |
-| **Choices & Relationships** | Checkbox, Pick List (optional color-coding & multi-select tags), Cascading Pick List (multi-level hierarchy), **Link to Collection** (pick a record from another collection & jump straight to it) |
-| **Contact & Maps** | Phone Number (Call button), Email Address (Mail button), Web Link (Open button), Location (Maps button) |
-| **Media & Attachments** | Image (single photo), Gallery (ordered photos with arrow-key Lightbox viewer), Video (ordered video clips with macOS thumbnails), File List (any documents/PDFs), Audio Recordings (record & play voice memos) |
+## Automation
 
-</details>
+- **Browser capture** saves links, screenshots and page images from Chrome or Brave on Mac. Start in **Preferences → Browser Capture** and follow the [extension guide](tools/capture/README.md).
+- **AI clients** connect through **Preferences → AI & MCP → Set up and test**. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if prompted, add the client configuration and restart the client with Rowseed open. See the [MCP guide](tools/README.md) for imports, previews and batch changes.
+- **Record references** let you point an assistant to specific rows. Select records and choose **Edit → Copy Record References**. Link other databases for read-only lookup under **Preferences → References**.
+- **SQL tools** can query readable `v_<slug>` views. Discover collections and fields through `rowseed_collections`, `rowseed_fields` and `rowseed_schema_docs`. See the [SQLite and DuckDB guide](docs/agent-data-access.md).
+
+Connect only trusted clients. The local API can modify records, delete collections and run SQL. An external client may send data to its provider.
+
+## Try sample data
+
+With Python 3 installed, create a separate workspace containing Home Inventory, Favorite Recipes, Projects & Tasks and Contacts.
+
+```sh
+python3 tools/create_showcase_db.py --out ~/Documents/Rowseed-Showcase
+```
+
+Choose **File → Switch Workspace → Open Workspace Folder** and select `Rowseed-Showcase`. The generator requires a new or empty destination. The screenshots also include a Visual Library and extra tasks added for the tour.
 
 ## Build Rowseed
 
@@ -107,7 +106,7 @@ Install Apple Command Line Tools and Homebrew, then run these commands from the 
 ```sh
 brew install qtbase qtsvg qtmultimedia qttools qtimageformats qt5compat
 make macos BUILD_DIR=build/qt6
-open build/qt6/macos/Rowseed.app
+./scripts/package-macos.sh build/qt6/macos/Rowseed.app
 ```
 
 The build script bundles Qt and signs the app locally. To install this build, quit Rowseed and drag `build/qt6/macos/Rowseed.app` into Applications. Open the installed copy before configuring MCP so your client keeps working after a build cleanup. If Homebrew reports a Qt 5 conflict, see the [build and deployment notes](doc/deployment/README.md). The minimum macOS version depends on the installed Qt frameworks.
@@ -128,66 +127,6 @@ make linux BUILD_DIR=build/qt6
 .\scripts\build-windows.ps1 -QtBin "C:\Qt\6.12.1\msvc2022_64\bin"
 ```
 
-## Try sample data
-
-With Python 3 installed, create a separate workspace containing Home Inventory, Favorite Recipes, Projects & Tasks and Contacts.
-
-```sh
-python3 tools/create_showcase_db.py --out ~/Documents/Rowseed-Showcase
-```
-
-Choose **File → Switch Workspace → Open Workspace Folder** and select `Rowseed-Showcase`. The generator requires a new or empty destination. The screenshots also include a Visual Library and extra tasks added for the tour.
-
-## Storage and backups
-
-The default workspace is `~/Documents/Rowseed`. Change it in **Preferences → General → Database Directory** or switch between folders from the **File** menu.
-
-| Path | Contents |
-| --- | --- |
-| `data.db` | SQLite database with collections, fields and records |
-| `files/` | Imported files and media attachments |
-| `backups/` | Rolling backups when automatic backups are enabled |
-
-To move a workspace, close Rowseed and copy the entire folder so attachments travel with their records.
-
-## Refer to records in an AI chat
-
-In the 2.7.2 development build, connect your assistant using [AI & MCP](#automation). You can ask it a question like this.
-
-> Compare flowers db red rose 1; tree db oak; animal db dog. Use resolve_records, flag missing or ambiguous matches, and show which record each fact came from.
-
-The names before “db” identify collections or linked databases. The rest is the exact record title, ignoring case. For precise matches, select records, choose **Edit → Copy Record References** (⌘ Shift C on macOS, Ctrl Shift C elsewhere) and paste into chat. You can paste several selections on separate lines. If the record changes, copy a fresh reference.
-
-For separate workspaces, go to **Preferences → References → Link database** and select the other workspace’s `data.db`. This enables [read-only reference lookup](tools/README.md#record-references) for that file.
-
-## Automation
-
-Open **Preferences → AI & MCP** and click **Set up and test**. If prompted, install [uv](https://docs.astral.sh/uv/getting-started/installation/) and retry. Select **Add to Codex** if available, or copy the configuration for your client. Close Preferences, leave Rowseed open and restart your client. Ask it to list your Rowseed collections.
-
-The setup page is available in the 2.7.1 development build. The [2.7.0 release](https://github.com/juangrukat/rowseed/releases/tag/v2.7.0) uses [manual configuration](tools/README.md#manual-configuration).
-
-The [MCP import guide](tools/README.md#import-a-file) covers CSV, TSV, Excel (.xlsx), JSON and JSONL. Inspect a file, map columns and preview inserts or updates before applying them. You can also edit records in batches, open saved views and add files or links to a Visual Library.
-
-> Try asking your assistant to preview an inventory import matched by SKU, preserve existing notes when cells are blank and show the changes before saving.
-
-The [MCP server](tools/rowseed_mcp.py) and local JSON API work with the workspace open in Rowseed. They can read, edit and delete records, change forms, attach files and execute SQL. Connect only trusted clients. The local socket stays on your machine. An external AI client may send information to its provider.
-
-### Readable SQL views & DuckDB access
-
-Rowseed automatically maintains human-readable SQLite views inside `data.db` on startup and whenever collections or fields change:
-
-- `v_<slug>` — one view per collection with readable `snake_case` column names and single-select choice fields decoded to labels.
-- `rowseed_collections`, `rowseed_fields`, and `rowseed_schema_docs` — self-describing catalog and usage docs views stored directly in `data.db`.
-
-MCP clients can discover and query these views with `describe_schema`, `query_view`, `list_collections` (`view_name`), and `describe_collection`. For direct read-only CLI queries without opening the desktop app, use `duckdb -readonly data.db -list` with `SET sqlite_all_varchar=true;` (see [Agent Data Access Guide](docs/agent-data-access.md)).
-
-[Configure an MCP client](tools/README.md) with Python 3.10+ and `uv`, or try this read-only request with the macOS build running.
-
-```sh
-printf '%s\n' '{"version":1,"method":"list_collections","params":{}}' |
-  build/qt6/macos/Rowseed.app/Contents/MacOS/Rowseed --workspace-request
-```
-
 ## Tests
 
 From the repository root on macOS or Linux, run the Qt suites, sample workspace test and browser integration checks. The popup tests use simulated browser APIs.
@@ -198,6 +137,8 @@ python3 tools/test_create_showcase_db.py
 python3 tools/capture/test_capture.py
 node --test tools/capture/test_popup.js
 ```
+
+Run the DatabaseManager test binary with `ROWSEED_BENCHMARK=1` and `testLibraryScale` to compare indexed and linear searches on 100,000 synthetic records across 50 collections with 10,000 small files. Timings exclude UI rendering.
 
 For sanitizers, run `make test-asan BUILD_DIR=build/qt6`. See [deployment notes](doc/deployment/README.md) for native messaging and image classification checks, and [upgrade research](docs/upgrade-research.md) for design decisions and known limits.
 

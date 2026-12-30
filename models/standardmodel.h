@@ -51,12 +51,13 @@ public:
     void sort(int column, Qt::SortOrder order) override;
 
     /** Add a new empty record to the model */
-    void addRecord();
+    int addRecord();
 
     /** Duplicate the specified row */
-    void duplicateRecord(int row);
+    int duplicateRecord(int row);
 
     /** Reimplemented to notify views that rows have been deleted (after deletion) */
+    bool deleteRowFromTable(int row) override;
     bool removeRows(int row, int count, const QModelIndex &parent = QModelIndex()) override;
 
     /**

@@ -18,6 +18,8 @@
 #include <QSqlQuery>
 #include <QVariant>
 #include <cstdio>
+#include <functional>
+#include <memory>
 #include <cstring>
 
 
@@ -76,15 +78,23 @@ int main(int argc, char *argv[])
 
     applyMaterialTheme(app);
 
-    //init gui
-    MainWindow w;
+    // The single-instance lock belongs to this process. Reopen only the
+    // window and database when switching workspaces, including after restore.
     WorkspaceSocket workspace;
-    QObject::connect(&workspace, &WorkspaceSocket::preparingWrite, &w, [&w] { w.setFocus(); });
-    QObject::connect(&workspace, &WorkspaceSocket::workspaceChanged, &w, &MainWindow::refreshWorkspace);
-    w.show();
-
-    //wake up window
-    app.setActivationWindow(&w);
+    std::unique_ptr<MainWindow> window;
+    std::function<void()> reopen;
+    reopen = [&] {
+        app.setActivationWindow(nullptr, false);
+        window.reset();
+        window = std::make_unique<MainWindow>();
+        auto *w = window.get();
+        QObject::connect(&workspace, &WorkspaceSocket::preparingWrite, w, [w] { w->setFocus(); });
+        QObject::connect(&workspace, &WorkspaceSocket::workspaceChanged, w, &MainWindow::refreshWorkspace);
+        w->show();
+        app.setActivationWindow(w);
+        QObject::connect(window.get(), &MainWindow::workspaceSwitchRequested, &app, reopen, Qt::QueuedConnection);
+    };
+    reopen();
 
     return app.exec();
 }

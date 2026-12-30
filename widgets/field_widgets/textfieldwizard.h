@@ -58,6 +58,10 @@ private:
     QCheckBox *m_autoIncCheckBox;
     QGroupBox *m_formulaBox;
     QLineEdit *m_formulaEdit;
+    QGroupBox *m_relationBox;
+    QComboBox *m_relationLink, *m_relationTarget, *m_operation;
+    QComboBox *m_visibleWhen;
+    QLineEdit *m_visibleValue;
     QGroupBox *m_linkBox;
     QComboBox *m_linkCollectionCombo;
     QComboBox *m_linkDisplayCombo;

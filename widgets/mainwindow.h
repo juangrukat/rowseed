@@ -15,6 +15,8 @@
 
 #include <QtWidgets/QMainWindow>
 #include <QtCore/QMap>
+#include <QFutureWatcher>
+class QLabel;
 
 
 //-----------------------------------------------------------------------------
@@ -86,6 +88,9 @@ public:
     /** Get undo stack */
     static QUndoStack* getUndoStack();
 
+signals:
+    void workspaceSwitchRequested();
+
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
@@ -106,7 +111,7 @@ private slots:
     void openWorkspaceFolder();
     void switchWorkspace(const QString &dirPath);
     void populateWorkspaceMenu();
-    void performAutoBackup();
+    void performAutoBackup(bool scheduled = false);
     void fullscreenActionTriggered();
     void toggleDockActionTriggered();
     void currentCollectionIdChanged(int collectionId);
@@ -153,6 +158,9 @@ private slots:
     void reattachModelToViewsSlot();
 
 private:
+    QFutureWatcher<QString> m_snapshot;
+    QLabel *m_backupStatus = nullptr;
+    bool m_switchingWorkspace = false;
     bool m_legacyPattern = false;
     void refreshSavedViews();
     void applySearch(const QString &query);
@@ -160,6 +168,12 @@ private:
     void createActions();
     void createToolBar();
     void createDockWidget();
+    void refreshInspector();
+    void pasteRows(bool fill);
+    QDockWidget *m_inspector = nullptr;
+    struct Backlink { int collection, column; QString table, name; };
+    QMultiMap<int, Backlink> m_backlinks;
+    int m_linkSchema = -1;
     void createMenu();
     void createStatusBar();
     void createComponents();

@@ -244,7 +244,9 @@ QString buildCollectionViewSql(const CollectionSpec &spec)
     for (const auto &field : spec.fields) {
         const QString rawCol = sqlIdent(QString::number(field.columnIndex));
         const QString alias = sqlIdent(field.columnName);
-        if (!field.multiSelect && !field.choiceItems.isEmpty()) {
+        if (field.typeName == "secret") {
+            selectExprs.append(QStringLiteral("NULL AS %1").arg(alias));
+        } else if (!field.multiSelect && !field.choiceItems.isEmpty()) {
             QString expr = QStringLiteral("CASE CAST(%1 AS TEXT)").arg(rawCol);
             for (int i = 0; i < field.choiceItems.size(); ++i) {
                 expr += QStringLiteral(" WHEN '%1' THEN %2")
@@ -312,7 +314,7 @@ QString buildFieldsCatalogViewSql(const QVector<CollectionSpec> &collections)
             const QString displaySql = f.displayProps.isEmpty()
                 ? QStringLiteral("CAST(NULL AS TEXT)")
                 : sqlLiteral(f.displayProps);
-            const QString editSql = f.editProps.isEmpty()
+            const QString editSql = f.typeName == "secret" || f.editProps.isEmpty()
                 ? QStringLiteral("CAST(NULL AS TEXT)")
                 : sqlLiteral(f.editProps);
 

@@ -7,6 +7,7 @@
 //-----------------------------------------------------------------------------
 
 #include "collectionlistview.h"
+#include "../../components/backupmanager.h"
 #include "collectionviewdelegate.h"
 #include "../../models/collectionlistmodel.h"
 #include "../../components/metadataengine.h"
@@ -117,6 +118,11 @@ void CollectionListView::deleteCollection()
     int r = box.exec();
     if (r == QMessageBox::No) return;
 
+    const auto error = BackupManager::recoveryPoint("before-collection-delete");
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("Cannot create recovery point"), error);
+        return;
+    }
     //check all fields for delete triggers
     CollectionFieldCleaner cleaner(this);
     cleaner.cleanCollection(collectionId);
@@ -225,6 +231,7 @@ void CollectionListView::attachModel()
 
     //select last used collection
     selectCurrentCollection();
+    emit collectionsChanged();
 }
 
 void CollectionListView::detachModel()
@@ -311,6 +318,7 @@ void CollectionListView::collectionSelected(const QModelIndex &index)
 void CollectionListView::editingFinished()
 {
     selectCurrentCollection();
+    emit collectionsChanged();
 }
 
 void CollectionListView::newCollectionActionTriggered()

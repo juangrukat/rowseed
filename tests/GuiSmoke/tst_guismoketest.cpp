@@ -1,3 +1,6 @@
+#include <QStandardPaths>
+#include "../../widgets/printdialog.h"
+#include <QClipboard>
 #include "../testworkspace.h"
 #include "../../components/organizer.h"
 #include "../../components/workspaceapi.h"
@@ -12,6 +15,10 @@
 #include <QStackedWidget>
 #include <QTextCodec>
 #include <QTimer>
+#include <QDockWidget>
+#include <QTextBrowser>
+#include <QMessageBox>
+#include <QUndoStack>
 #include <QTreeWidget>
 
 #include "../../components/databasemanager.h"
@@ -99,6 +106,9 @@ private slots:
     void testMcp();
     void testCsv();
     void testExplore();
+    void testRecordRecoveryAndInspector();
+    void testDerivedEditsAndFolders();
+    void testSwitchWorkspace();
     void testLibrary();
     void testSavedViewFields();
     void testThemeContrast();
@@ -859,6 +869,208 @@ void GuiSmokeTest::testCsv()
     QCOMPARE(codec->toUnicode(codec->fromUnicode(euro)), euro);
 }
 
+void GuiSmokeTest::testSwitchWorkspace()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    SettingsManager settings;
+    settings.saveCheckUpdates(false);
+    settings.saveUserConfirmedAutoUpdateChecks(true);
+    QTemporaryDir next;
+    QVERIFY(next.isValid());
+    QString original;
+    {
+        MainWindow window;
+        original = DatabaseManager::getInstance().getDatabasePath();
+        QSignalSpy requested(&window, &MainWindow::workspaceSwitchRequested);
+        QVERIFY(QMetaObject::invokeMethod(&window,"switchWorkspace",Q_ARG(QString,next.path())));
+        QCOMPARE(requested.count(),1);
+    }
+    {
+        MainWindow window;
+        QCOMPARE(QFileInfo(DatabaseManager::getInstance().getDatabasePath()).canonicalFilePath(),
+                 QFileInfo(next.filePath("data.db")).canonicalFilePath());
+        QVERIFY(QFile::exists(original));
+        QVERIFY(MainWindow::getCurrentModel());
+    }
+}
+
+void GuiSmokeTest::testDerivedEditsAndFolders()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    (void)DatabaseManager::getInstance();
+    MainWindow window;
+    window.show();
+    auto &meta = MetadataEngine::getInstance();
+    const int prices = meta.createCollection("Prices", {
+        {"Price",MetadataEngine::TextType,{},{},{},{}},
+        {"Parent",MetadataEngine::TextType,{},{},{},{}}
+    });
+    QVERIFY(prices);
+    QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(q.exec("INSERT INTO " + meta.getTableName(prices) + " VALUES(1,'10',5),(2,'25',5)"));
+    const int orders = meta.createCollection("Orders",{
+        {"Product",MetadataEngine::TextType,QString("link:1;linkCollection:%1;").arg(prices),{},{},{}},
+        {"Unit",MetadataEngine::TextType,"lookup:1;",{},{},{}},
+        {"Count",MetadataEngine::TextType,QString("rollup:1;rollupCollection:%1;rollupLinkCol:2;rollupOp:count;").arg(prices),{},{},{}},
+        {"Total",MetadataEngine::TextType,"calc:1;formula:[Unit] * [Count];",{},{},{}},
+        {"Note",MetadataEngine::TextType,"visibleField:1;",{},{},{}}
+    });
+    QVERIFY(orders);
+    const auto table = meta.getTableName(orders);
+    const auto link = meta.stableFieldId(orders,1);
+    QVERIFY(q.exec(QString("UPDATE %1_metadata SET value='lookup:1;lookupLinkField:%2;lookupTargetCol:1;' WHERE key='col2_display'").arg(table).arg(link)));
+    QVERIFY(q.exec(QString("UPDATE %1_metadata SET value='visibleField:%2;visibleValue:32;' WHERE key='col5_display'").arg(table).arg(link)));
+    QVERIFY(q.exec("INSERT INTO " + table + " VALUES(5,1,NULL,NULL,NULL,'Extra')"));
+    QVERIFY(CollectionPreferences::save(orders,"sidebar","folder",{{"path","Studio/Clients"}}));
+    window.findChild<QToolButton *>("toggleFolders")->click();
+    auto *tree = window.findChild<QTreeWidget *>("collectionFolders");
+    const auto leaves = tree->findItems("Orders",Qt::MatchExactly | Qt::MatchRecursive);
+    QCOMPARE(leaves.size(),1);
+    QVERIFY(leaves.first()->parent());
+    QCOMPARE(leaves.first()->parent()->text(0),QString("Clients"));
+    tree->setCurrentItem(leaves.first());
+    QCOMPARE(meta.getCurrentCollectionId(),orders);
+    QVERIFY(QMetaObject::invokeMethod(&window,"formViewModeTriggered"));
+    auto *model = MainWindow::getCurrentModel();
+    auto *form = window.findChild<FormView *>();
+    form->setCurrentIndex(model->index(0,1));
+    TextFormWidget *note = nullptr;
+    for (auto *widget : form->findChildren<TextFormWidget *>())
+        if (widget->getFieldName() == "Note") note = widget;
+    QVERIFY(note);
+    QVERIFY(note->isHidden());
+    QVERIFY(model->setData(model->index(0,1),"2"));
+    QCOMPARE(model->index(0,2).data().toString(),QString("25"));
+    QCOMPARE(model->index(0,3).data().toString(),QString("2"));
+    QCOMPARE(model->index(0,4).data().toString(),QString("50"));
+    QVERIFY(!note->isHidden());
+    QVERIFY(model->setData(model->index(0,1),"1"));
+    QCOMPARE(model->index(0,4).data().toString(),QString("20"));
+    QVERIFY(note->isHidden());
+}
+
+void GuiSmokeTest::testRecordRecoveryAndInspector()
+{
+    TestWorkspace workspace;
+    QVERIFY(workspace.initialize());
+    (void)DatabaseManager::getInstance();
+    MainWindow window;
+    window.show();
+    QCoreApplication::processEvents();
+    auto &meta = MetadataEngine::getInstance();
+    const int cid = meta.createCollection("Recovery", {
+        {"Title",MetadataEngine::TextType,{},{},{},{}},
+        {"Key",MetadataEngine::TextType,"secret:1;",{},{},{}},
+        {"State",MetadataEngine::ComboboxType,"items:Open,Done;",{},{},{}},
+        {"Colors",MetadataEngine::ComboboxType,"items:Red,Blue;multiSelect:1;",{},{},{}}
+    });
+    QVERIFY(cid);
+    QSqlQuery q(DatabaseManager::getInstance().getDatabase());
+    const auto table = meta.getTableName(cid);
+    QVERIFY(q.exec("INSERT INTO " + table + " VALUES(42,'Keep me','never show this',1,'0,1'),(99,'Other',NULL,0,'0')"));
+    const int source = meta.createCollection("Referrer", {
+        {"Link",MetadataEngine::TextType,QString("link:1;linkCollection:%1;").arg(cid),{},{},{}}
+    });
+    QVERIFY(source);
+    QVERIFY(q.exec("INSERT INTO " + meta.getTableName(source) + " VALUES(7,42)"));
+    meta.setCurrentCollectionId(cid);
+    QVERIFY(QMetaObject::invokeMethod(&window,"tableViewModeTriggered"));
+    auto *view = window.findChild<TableView *>();
+    auto *inspector = window.findChild<QDockWidget *>("recordInspector");
+    QVERIFY(view && inspector);
+    inspector->show();
+    auto *model = MainWindow::getCurrentModel();
+    const auto hits = model->match(model->index(0,0),Qt::DisplayRole,42,1,Qt::MatchExactly);
+    QCOMPARE(hits.size(),1);
+    view->setCurrentIndex(model->index(hits.first().row(),1));
+    QCoreApplication::processEvents();
+    const auto text = inspector->findChild<QTextBrowser *>()->toPlainText();
+    QVERIFY(text.contains("Keep me"));
+    QVERIFY(!text.contains("never show this"));
+    QVERIFY2(text.contains("Done") && text.contains("Red, Blue"),qPrintable(text));
+    QVERIFY2(text.contains("Referrer · #7"),qPrintable(text));
+    for (const auto term : {"Blue","Done"}) {
+        QVERIFY(q.exec("SELECT _id FROM " + table + " WHERE " + StandardModel::searchFilter(cid,term)));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(),42);
+        QVERIFY(!q.next());
+    }
+    PrintDialog report(cid,{42},{42});
+    const auto html = report.renderReport();
+    QVERIFY(html.contains("Keep me"));
+    QVERIFY(!html.contains("never show this"));
+    QTemporaryDir output;
+    QVERIFY(output.isValid());
+    const auto pdf = output.filePath("report.pdf");
+    report.print(true,pdf);
+    QVERIFY(QFileInfo(pdf).size() > 0);
+    const auto extractor = QStandardPaths::findExecutable("pdftotext");
+    if (!extractor.isEmpty()) {
+        QProcess reader;
+        reader.start(extractor,{pdf,"-"});
+        QVERIFY(reader.waitForFinished(10000));
+        QCOMPARE(reader.exitCode(),0);
+        const auto printed = QString::fromUtf8(reader.readAllStandardOutput()).simplified();
+        QVERIFY2(printed.contains("Keep me"),qPrintable(printed));
+        QVERIFY(!printed.contains("never show this"));
+    }
+    QTimer::singleShot(0,&window,[] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    QVERIFY(QMetaObject::invokeMethod(&window,"deleteRecordActionTriggered"));
+    auto ids = [&] {
+        QStringList result;
+        if (q.exec("SELECT _id FROM " + table + " ORDER BY _id"))
+            while (q.next()) result << q.value(0).toString();
+        return result.join(",");
+    };
+    QCOMPARE(ids(),QString("99"));
+    MainWindow::getUndoStack()->undo();
+    QCOMPARE(ids(),QString("42,99"));
+    MainWindow::getUndoStack()->redo();
+    QCOMPARE(ids(),QString("99"));
+    MainWindow::getUndoStack()->undo();
+    QCOMPARE(ids(),QString("42,99"));
+    model = MainWindow::getCurrentModel();
+    auto *selection = view->selectionModel();
+    selection->setCurrentIndex(model->index(0,2),QItemSelectionModel::NoUpdate);
+    selection->select(QItemSelection(model->index(0,1),model->index(1,2)),QItemSelectionModel::ClearAndSelect);
+    QApplication::clipboard()->setText("Filled");
+    QTimer::singleShot(0,&window,[] {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->button(QMessageBox::Yes)->click();
+    });
+    for (auto *action : window.findChildren<QAction *>())
+        if (action->text().startsWith("Fill Selected Records")) { action->trigger(); break; }
+    QVERIFY(q.exec("SELECT COUNT(*) FROM " + table + " WHERE \"1\"='Filled'"));
+    QVERIFY(q.next());
+    QCOMPARE(q.value(0).toInt(),2);
+    q.finish();
+    QVERIFY(QMetaObject::invokeMethod(&window,"newRecordActionTriggered"));
+    const auto created = ids();
+    QCOMPARE(created.split(',').size(),3);
+    MainWindow::getCurrentModel()->sort(0,Qt::DescendingOrder);
+    MainWindow::getUndoStack()->undo();
+    QCOMPARE(ids(),QString("42,99"));
+    MainWindow::getUndoStack()->redo();
+    QCOMPARE(ids(),created);
+    MainWindow::getUndoStack()->undo();
+    QCOMPARE(ids(),QString("42,99"));
+    QVERIFY(QMetaObject::invokeMethod(&window,"formViewModeTriggered"));
+    window.findChild<FormView *>()->setCurrentIndex(MainWindow::getCurrentModel()->index(0,1));
+    QVERIFY(QMetaObject::invokeMethod(&window,"duplicateRecordActionTriggered"));
+    const auto duplicate = ids();
+    QCOMPARE(duplicate.split(',').size(),3);
+    MainWindow::getCurrentModel()->sort(0,Qt::DescendingOrder);
+    MainWindow::getUndoStack()->undo();
+    QCOMPARE(ids(),QString("42,99"));
+    MainWindow::getUndoStack()->redo();
+    QCOMPARE(ids(),duplicate);
+}
+
 void GuiSmokeTest::testExplore()
 {
     TestWorkspace workspace;
@@ -895,7 +1107,13 @@ void GuiSmokeTest::testExplore()
     rows = readPair();
     QCOMPARE(rows.first().tags, QString("Blue"));
     QCOMPARE(rows.last().tags, QString("Blue, Sky"));
+    QList<Organizer::Record> undo;
+    QVERIFY(Organizer::editTags(rows, "blue", "Temporary", &undo).isEmpty());
+    QCOMPARE(readPair().last().tags, QString("Temporary, Sky"));
+    QVERIFY(Organizer::undoTags(undo).isEmpty());
+    QCOMPARE(readPair().last().tags, QString("Blue, Sky"));
     QVERIFY(Organizer::editTags(rows, "blue", "Ocean").isEmpty());
+    QVERIFY(!Organizer::undoTags(undo).isEmpty());
     QCOMPARE(readPair().last().tags, QString("Ocean, Sky"));
 
     QVERIFY(Organizer::move(rows.first(), "0").isEmpty());
@@ -936,6 +1154,22 @@ void GuiSmokeTest::testExplore()
     sample.fill(Qt::red);
     const auto path = dir.filePath("sample.png");
     QVERIFY(sample.save(path));
+    bool advanced = false;
+    QTimer::singleShot(0,[&advanced] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        QTimer::singleShot(0,[&advanced] {
+            if (auto *next = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                advanced = next->windowTitle().contains("2 of 2");
+                next->accept();
+            }
+        });
+        for (auto *button : dialog->findChildren<QPushButton *>())
+            if (button->text() == "Next") { button->click(); return; }
+        dialog->reject();
+    });
+    QVERIFY(CardView::previewUrls(nullptr,{QUrl::fromLocalFile(path),QUrl::fromLocalFile(path)}));
+    QVERIFY(advanced);
     auto original = Organizer::inspect(path);
     QCOMPARE(original.size, sample.size());
     QCOMPARE(original.digest.size(), 32);
@@ -1375,6 +1609,11 @@ void GuiSmokeTest::testBulkRecordCreationSortFilterDeleteStress()
     model->blockSignals(false);
     model->select();
     QCOMPARE(model->realRowCount(), 0);
+
+    QSqlQuery trash(DatabaseManager::getInstance().getDatabase());
+    QVERIFY(trash.exec("SELECT COUNT(*) FROM rowseed_trash"));
+    QVERIFY(trash.next());
+    QVERIFY(trash.value(0).toInt() >= kRecordCount+1);
 
     // Views must handle transition to 0 rows cleanly (no crash)
     formView.setModel(model.get());
